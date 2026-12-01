@@ -1,5 +1,27 @@
 # Status
 
+## 2026-12-01: M0.3, the spikes (S1–S5)
+
+- **Landed:** `spikes/s1-bolt` (S1–S4) and `spikes/s5-pgx` (S5), each its own
+  module, with [ADR 0001](adr/0001-spikes-s1-s4-bolt-store.md) and
+  [ADR 0002](adr/0002-spike-s5-pgx-claim.md).
+- **Found:** the bolt store's shape holds: four runners ran forty jobs once
+  each; a crashed claim is taken over after the lease and the late outcome is
+  refused; the heartbeat keeps a long handler's job and a lost lease cancels
+  its context; shutdown puts a job back uncounted; `Every` keeps its anchor
+  across a day's outage. At 100,000 queued jobs `Wait` and `Claim` cost
+  microseconds, a due claim 2.4 ms with fsync, the file 291 bytes a job.
+  `jobs/pgx`'s claim fits `Store` unchanged and measured 390–420 a second.
+- **Decided for you:** none of Q1–Q14's defaults changes. Four proposals for
+  the brief, none touching an exported name: P1 `Claim` looks before it
+  writes (a write transaction for nothing due cost 1.9 ms against a `Wait`'s
+  1.7 µs); P2 a database store's test clock is a `jobs_clock` row; P3 the
+  guide states the lease-loss window (up to `lease/3`); P4 the spikes' tests
+  are the first conformance cases. They are in the board's Decision item for
+  the questions.
+- **Next:** `docs/interface.md` (M0.4), after epistemer's answers to Q1–Q14.
+- **Waiting on you:** the brief's Q1–Q14 (§10), each with a default.
+
 ## 2026-12-01: M0.2, the review
 
 - **Landed:** [review 0001](reviews/0001-brief.md) (Gemini 4 Carbon (High),
