@@ -1,6 +1,6 @@
 # Roadmap
 
-Third of the three new packages (neozp decision D5). Its brief waits until Confab has a real job (neozp roadmap I4), so it starts from that code.
+Third of the three new packages (neozp decision D5). Its brief waited until Confab had a real job (neozp roadmap I4); it starts from that code (example#17).
 
 ## What the brief will start from
 
@@ -11,7 +11,7 @@ Third of the three new packages (neozp decision D5). Its brief waits until Confa
 
 | ✓ | Item | Done when |
 |---|---|---|
-| ☐ | M0.1 `docs/brief.md`: what the record of needs teaches, the idea, decisions (each marked epistemer or Claude), the API sketch, open questions with defaults | written |
+| ☑ | M0.1 `docs/brief.md`: what the record of needs teaches, the idea, decisions (each marked epistemer or Claude), the API sketch, open questions with defaults | written (2026-12-01), from Confab's iteration 4 ([example#17](https://github.com/epistemer/example/pull/17)) |
 | ☐ | M0.2 A review by the other model family | its findings fixed or answered |
 | ☐ | M0.3 Spikes for the risky decisions | each recorded as an ADR |
 | ☐ | M0.4 `docs/interface.md`, locked by epistemer | locked; build milestones planned here |
