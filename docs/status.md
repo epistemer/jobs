@@ -1,5 +1,23 @@
 # Status
 
+## 2026-12-01: M0.2, the review
+
+- **Landed:** [review 0001](reviews/0001-brief.md) (Gemini 4 Carbon (High),
+  eight findings, three critical) and a revised `docs/brief.md`: a claim
+  token with `ErrLeaseLost` and a runner-owned heartbeat (no `Extend`), a run
+  id behind the idempotency key, a persisted sealed `Schedule`, an `Every`
+  job that survives a failed run, attempts counted at claim, a store that
+  owns its clock, a shutdown that requeues what it cut off, one bolt bucket
+  and one wake-time index, retention and paging.
+- **Decided for you:** Q3 now defaults to an anchored `Every`; Q7 to a
+  per-job optional timeout with the lease as a heartbeat; Q11 to the run id;
+  new Q13 (refuse `Schedule` of a running job) and Q14 (retention and
+  paging); new spike S5 (`pgx`'s claim on paper before the lock).
+- **Next:** the spikes (M0.3) and `interface.md` (M0.4), after epistemer's
+  answers.
+- **Waiting on you:** the brief's Q1–Q14 (§10), each with a default, in the
+  board's Decision item "jobs: answer the brief's open questions".
+
 ## 2026-12-01: M0.1, the brief
 
 - **Landed:** `docs/brief.md`, written from Confab's iteration 4

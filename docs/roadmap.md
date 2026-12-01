@@ -12,7 +12,7 @@ Third of the three new packages (neozp decision D5). Its brief waited until Conf
 | ✓ | Item | Done when |
 |---|---|---|
 | ☑ | M0.1 `docs/brief.md`: what the record of needs teaches, the idea, decisions (each marked epistemer or Claude), the API sketch, open questions with defaults | written (2026-12-01), from Confab's iteration 4 ([example#17](https://github.com/epistemer/example/pull/17)) |
-| ☐ | M0.2 A review by the other model family | its findings fixed or answered |
+| ☑ | M0.2 A review by the other model family | [review 0001](reviews/0001-brief.md) (2026-12-01): eight findings, three critical, each accepted or answered; the brief revised, with spike S5 and questions Q13–Q14 added |
 | ☐ | M0.3 Spikes for the risky decisions | each recorded as an ADR |
 | ☐ | M0.4 `docs/interface.md`, locked by epistemer | locked; build milestones planned here |
 
