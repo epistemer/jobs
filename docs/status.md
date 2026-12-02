@@ -1,5 +1,26 @@
 # Status
 
+## 2026-12-02: the answers, the revised brief, the interface draft
+
+- **Asked by you:** Q1–Q14, answered one by one on 2026-12-02 (neozp D13–D15).
+- **Landed:** `docs/brief.md` revised to the answers (§0.1 a vocabulary, §10
+  the answers, §14 what changed and why) and `docs/interface.md` drafted for
+  your lock (M0.4a). The roadmap has the build plan (M1–M6, v0.1.0, v0.2).
+- **Decided for you (Claude), in the draft, overturnable at the lock:** the
+  eight points of interface §11: `Every`'s first run at the call and
+  `Starting(t)`; `jobs.schedule.every` read when a job is scheduled and stored
+  with it; phase labels as `i18n.Key` handles until genx can ship labels;
+  `Schedule`'s accessors, `Next` and `RestoreSchedule` exported for store
+  authors; `Job.NotAfter` and an `Expired` phase in v0.1 (messages' deadline);
+  `pgx.Enqueue` seen at the next poll, `LISTEN/NOTIFY` in v0.2; tasks of a run
+  sequential; an hourly `Prune`. Also: a run's transaction is opened on a
+  second connection after the claim commits (the lease must be visible to
+  everyone), and messages' secret kinds stay in memory, so they are not jobs.
+- **Next:** M0.4, your lock of `docs/interface.md`; then M1.
+- **Waiting on you:** the lock (a Decision on the board, "jobs: lock
+  interface.md"), with §11's eight points; answer none and they take their
+  defaults.
+
 ## 2026-12-01: M0.3, the spikes (S1–S5)
 
 - **Landed:** `spikes/s1-bolt` (S1–S4) and `spikes/s5-pgx` (S5), each its own
