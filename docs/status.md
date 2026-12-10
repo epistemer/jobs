@@ -1,5 +1,15 @@
 # Status
 
+## 2026-12-11: the interface locked
+
+- **Asked by you:** the lock, on 2026-12-11 (neozp D18), taking Claude's
+  pick: lock as drafted, §11's eight points at their defaults. The first
+  real app built on neozp needs scheduled work inside its Postgres
+  transaction, which D15's pgx-first engine gives.
+- **Landed:** `docs/interface.md` marked locked; roadmap M0.4 ticked.
+- **Next:** M1, the core.
+- **Waiting on you:** nothing.
+
 ## 2026-12-02: the answers, the revised brief, the interface draft
 
 - **Asked by you:** Q1–Q14, answered one by one on 2026-12-02 (neozp D13–D15).

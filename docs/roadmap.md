@@ -16,7 +16,7 @@ Third of the three new packages (neozp decision D5). Its brief waited until Conf
 | ☑ | M0.3 Spikes for the risky decisions | S1–S4 ([ADR 0001](adr/0001-spikes-s1-s4-bolt-store.md)) and S5 ([ADR 0002](adr/0002-spike-s5-pgx-claim.md)) done (2026-12-01); the brief's shape holds, no Q default changes, proposals P1–P4 |
 | ☑ | M0.3b epistemer answers the brief's open questions (§10) | answered 2026-12-02: jobs is the engine, `pgx` first with a transaction shared by a run's tasks, a per-schedule `Every` timing, the rest the defaults (neozp D13–D15) |
 | ☑ | M0.4a `docs/interface.md` drafted from the answers | [interface.md](interface.md) (2026-12-02), eight open points in §11 with defaults |
-| ☐ | M0.4 `docs/interface.md`, locked by epistemer | locked (board: "jobs: lock interface.md"); the build milestones below start |
+| ☑ | M0.4 `docs/interface.md`, locked by epistemer | locked on 2026-12-11 (neozp D18), §11 at its defaults; the build milestones below start |
 
 ## Build (planned at the draft; fixed at the lock)
 
