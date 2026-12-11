@@ -22,13 +22,13 @@ Third of the three new packages (neozp decision D5). Its brief waited until Conf
 
 | ✓ | Item | Done when |
 |---|---|---|
-| ☐ | M1 core: `Job`, `Schedule` (`At`, `Every`, timing), `Run`, `Task`, `Handle`, errors with i18n keys, `Phase` labels, `Config` and the `jobsschema` module | unit tests; `labels` and errors pass `i18ntest`; `jobsschema` generates getters in a toy app |
-| ☐ | M2 `jobstest` (clock, in-memory store, helpers) and `jobs/storetest`, the conformance suite with the spikes' tests (P4) | the in-memory store passes the suite, `-race` |
-| ☐ | M3 the runner: claim, lease heartbeat, outcome, backoff, shutdown, `Recorder`, `RunDue` | the suite and the §7 runner tests pass; four runners, forty jobs, once each |
-| ☐ | M4 `jobs/pgx`: the schema and migrations, the store, the scope with the shared transaction, `Tx`, `Enqueue`, the test clock | the suite and the transactional cases pass on PostgreSQL 16 (a CI service); the shared transaction's load measured (brief §11) |
-| ☐ | M5 guide and examples: the idempotency rule, the lease-loss window, a reconcile job, the F59 warning, a long-transaction note; CHANGELOG; the `jobs` skill | the repo's docs complete; a cross-model review of the code |
+| ☑ | M1 core: `Job`, `Schedule` (`At`, `Every`, timing), `Run`, `Task`, `Handle`, errors with i18n keys, `Phase` labels, `Config` and the `jobsschema` module | unit tests; `labels` and errors pass `i18ntest`; `jobsschema` generates getters in a toy app; done 2026-12-11 |
+| ☑ | M2 `jobstest` (clock, in-memory store, helpers) and `jobs/storetest`, the conformance suite with the spikes' tests (P4) | the in-memory store passes the suite, `-race`; done 2026-12-11 |
+| ☑ | M3 the runner: claim, lease heartbeat, outcome, backoff, shutdown, `Recorder`, `RunDue` | the suite and the §7 runner tests pass; four runners, forty jobs, once each; done 2026-12-11 |
+| ☑ | M4 `jobs/pgx`: the schema and migrations, the store, the scope with the shared transaction, `Tx`, `Enqueue`, the test clock | the suite and the transactional cases pass on PostgreSQL 16 (a CI service); the shared transaction's load measured (brief §11); done 2026-12-11: 2,000 runs, one write each, about 860 a second at concurrency 8 |
+| ◐ | M5 guide and examples: the idempotency rule, the lease-loss window, a reconcile job, the F59 warning, a long-transaction note; CHANGELOG; the `jobs` skill | the repo's docs complete; a cross-model review of the code; guide and CHANGELOG done 2026-12-11; the skill and the review wait for a session on epistemer's computer |
 | ☐ | M6 Confab moves onto jobs/pgx and deletes `internal/confab/jobs.go`'s scheduler | Confab's CI green on the release; its findings recorded |
-| ☐ | v0.1.0 | tags `v0.1.0`, `pgx/v0.1.0`, `jobsschema/v0.1.0` |
+| ☐ | v0.1.0 | tags `v0.1.0`, `pgx/v0.1.0`, `jobsschema/v0.1.0`; release candidate `v0.1.0-rc.1` first, once M1–M4 are on main |
 | ☐ | v0.2: `jobs/bolt`, cron with the library epistemer picks, `LISTEN/NOTIFY` | planned once v0.1.0 is out; messages' amendment (messages v0.5, on jobs) starts at v0.1.0 |
 
 Ownership: [ownership.md](ownership.md), delegated by epistemer on

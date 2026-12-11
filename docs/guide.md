@@ -1,0 +1,135 @@
+# Guide
+
+How to run background work with jobs: a job runs later than the request that
+asked for it, or on a schedule, at least once and never in two processes at a
+time. The contract is [interface.md](interface.md); this page is how to use it
+well.
+
+## Set up
+
+```go
+// With cfgx: var Jobs = jobsschema.Group(); var Serve = dsl.Command("Serve").Uses(Jobs)
+// Apply pgx.Schema (or the files of pgx.Migrations) with your migration tool first.
+store, err := pgx.New(pool)
+j, err := jobs.New(store, settings) // settings satisfies jobs.Config
+j.Handle("invoice.close", closeInvoice)
+j.Handle("reminders.reconcile", reconcileReminders)
+go j.Run(ctx) // returns when ctx ends and the running tasks return
+```
+
+Register every name before `Run`; a runner claims only the names it handles,
+so two apps can share one table.
+
+Schedule a job by its name and key. Scheduling the same pair again moves it;
+`Cancel` withdraws it.
+
+```go
+j.Schedule(ctx, jobs.Job{Name: "invoice.close", Key: invoiceID, Schedule: jobs.At(dueAt)})
+j.Schedule(ctx, jobs.Job{Name: "reminders.reconcile", Key: "all", Schedule: jobs.Every(15 * time.Minute)})
+```
+
+To schedule a job in the same transaction as the change that caused it, use
+the store's `Enqueue` with your own transaction: the job exists if and only if
+the change committed. A runner sees it at its next poll (`jobs.poll`).
+
+```go
+tx, _ := pool.Begin(ctx)
+// … insert the invoice …
+pgx.Enqueue(ctx, tx, jobs.Job{Name: "invoice.close", Key: invoiceID, Schedule: jobs.At(dueAt)})
+tx.Commit(ctx)
+```
+
+## Write tasks that may run twice
+
+A run happens **at least once**: a crash, a lost lease or an error runs it
+again. Every task must be safe to repeat.
+
+- **In the database, on pgx**, nothing more is needed: a run's tasks share one
+  transaction, `pgx.Tx(ctx)`, which commits with the run's outcome. A failed
+  run, or one whose lease another process took over, rolls back everything
+  its tasks wrote. Write through that transaction, not through the pool.
+- **Outside the database** (an email, a payment provider, a webhook), pass
+  `r.IdempotencyKey` to the other side. It is the same for every attempt of
+  one run, in every process, and new for each run of an `Every` job.
+
+`jobstest.RunTwice` runs a job's tasks twice in one run, so a test can check
+that the second time changes nothing.
+
+## The lease-loss window
+
+A runner renews its lease every `lease/3` while the tasks run. If the process
+stalls (a long GC pause, a frozen VM) past the lease, another process takes
+the job over. The first process learns it at its next renewal and cancels its
+tasks, so **a task may keep running for up to `lease/3` after another process
+started the same run**. On pgx its database writes cannot commit; outside the
+database the idempotency key is the answer.
+
+## Hung tasks and long transactions
+
+The heartbeat keeps a hung task's lease for ever, so give any job that waits
+on the network a `Timeout`. On pgx a run also holds a pool connection and an
+open transaction for its whole duration: a slow task holds a snapshot that
+stops vacuum, and counts against `idle_in_transaction_session_timeout` if
+your Postgres sets one. Keep tasks short; split long work into several jobs,
+each with its own key; and size the pool for `jobs.concurrency` plus the
+heartbeats (each renewal borrows a connection for a moment).
+
+## Keep a job's effect where every process sees it
+
+The job table is shared by every replica, so the state a job changes must be
+too. A job that writes to one instance's memory or local file (a settings
+cache, a local bbolt file) changes only the replica that ran it: the others
+never see it. Put that state in the database the job's transaction writes,
+or have every replica read it from there.
+
+## Reconcile instead of trusting two writes
+
+When the change and the job can't share a transaction (they live in two
+stores, or the work started before the job existed), schedule a reconcile job
+that makes the two agree and is safe to repeat:
+
+```go
+// Every 15 minutes, make the reminders match the talks' states.
+j.Handle("reminders.reconcile", func(ctx context.Context, r jobs.Run) error {
+	talks, err := talksNeedingReminder(ctx)
+	if err != nil {
+		return err
+	}
+	for _, t := range talks {
+		err := j.Schedule(ctx, jobs.Job{Name: "reminders.send", Key: t.ID, Schedule: jobs.At(t.RemindAt)})
+		if err != nil && !errors.Is(err, jobs.ErrRunning) { // running now: it is already being sent
+			return err
+		}
+	}
+	return nil
+})
+j.Schedule(ctx, jobs.Job{Name: "reminders.reconcile", Key: "all", Schedule: jobs.Every(15 * time.Minute)})
+```
+
+## Errors, retries and outcomes
+
+Return `nil` for done. Any other error retries after 30 s, doubling up to
+`jobs.retry.max_backoff`, until `MaxAttempts`; then the run fails and its last
+error stays in `State.LastError`. Wrap an error with `jobs.Permanent` to fail
+at once, or `jobs.RetryAfter(d, err)` to wait at least `d` (a provider's
+`Retry-After`). An `Every` job whose run fails keeps its schedule.
+
+Error text is shown on an activity page that staff read, so never put a
+secret in an error. Payloads never reach logs or events.
+
+## Testing
+
+```go
+clock := jobstest.NewClock(start)
+store := jobstest.NewStore(clock)
+j, _ := jobs.New(store, settings, jobs.WithClock(clock))
+j.Handle("invoice.close", closeInvoice)
+j.Schedule(ctx, job)
+clock.Advance(24 * time.Hour)
+jobstest.RunDue(t, j)
+jobstest.AssertRan(t, j, "invoice.close", invoiceID)
+```
+
+A store of your own passes `storetest.Run`, the suite every store runs. A pgx
+store built `pgx.WithTestClock()` follows a `jobstest.Clock` through
+`store.Follow(clock)`.
