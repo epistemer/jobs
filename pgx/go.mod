@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/epistemer/errors v0.2.0
-	github.com/epistemer/jobs v0.0.0
+	github.com/epistemer/jobs v0.1.0-rc.1
 	github.com/jackc/pgx/v5 v5.13.0
 )
 
