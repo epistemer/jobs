@@ -21,7 +21,10 @@
 - **Next:** release candidate `v0.1.0-rc.1` (and `pgx/`, `jobsschema/`); then
   the cross-model review and the `jobs` skill, which need a session on your
   computer, and M6, Confab on jobs/pgx.
-- **Waiting on you:** nothing.
+- **Waiting on you:** the three tags. Claude's cloud session can't push tags
+  (GitHub answers 403), so a session on your computer tags the commit that
+  points `pgx` and `jobsschema` at `v0.1.0-rc.1`:
+  `git tag v0.1.0-rc.1 && git tag pgx/v0.1.0-rc.1 && git tag jobsschema/v0.1.0-rc.1 && git push origin v0.1.0-rc.1 pgx/v0.1.0-rc.1 jobsschema/v0.1.0-rc.1`.
 
 ## 2026-12-11: the interface locked
 
