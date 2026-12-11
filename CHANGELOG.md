@@ -1,0 +1,40 @@
+# Changelog
+
+Each module is tagged on its own: `vX.Y.Z` for `github.com/epistemer/jobs`,
+`pgx/vX.Y.Z` and `jobsschema/vX.Y.Z` for the nested modules.
+
+## v0.1.0-rc.1 — 2026-12-11
+
+The first release candidate of v0.1, built to the locked
+[interface](docs/interface.md) with amendments A1–A5.
+
+### jobs
+
+- `Job`, `Schedule` (`At`, `Every` with `Timed` and `Starting`), `Run`,
+  `Task`, `Permanent`, `RetryAfter`; `Jobs` with `Handle`, `Schedule`,
+  `Cancel`, `Get`, `List`, `Run` and `RunDue`.
+- The runner: claims only the names it handles, renews its lease every
+  `lease/3`, counts attempts at claim, backs off 30 s doubling with jitter,
+  keeps an `Every` schedule across a failed run, prunes finished jobs hourly,
+  and puts a run cut off by shutdown back uncounted.
+- `Store` and `Scope`, the errors `errors.jobs.*` and the phase labels
+  `jobs.phase.*` as i18n keys, `Recorder` events with no payload.
+- `jobstest`: a clock a test moves, an in-memory store, `RunDue`, assertions,
+  `RunTwice` and a `Recorder`.
+- `storetest`: the conformance suite every store runs, with the
+  transactional cases for a store that has transactions.
+
+### pgx
+
+- The PostgreSQL store: `Schema` and `Migrations` (schema 1), `New` with a
+  schema check, a claim that looks before it locks (`SKIP LOCKED`), the run's
+  transaction shared by its tasks and committed with the outcome, `Tx`,
+  `Enqueue` in the caller's transaction, and a test clock (`WithTestClock`,
+  `Follow`). Passes the suite on PostgreSQL 16; 2,000 runs with one business
+  write each took 2.3 s at concurrency 8 (about 860 a second) on a local
+  PostgreSQL 16.
+
+### jobsschema
+
+- The cfgx group `jobs` with the keys, defaults and ranges of interface §8;
+  generated settings satisfy `jobs.Config`.

@@ -1,5 +1,28 @@
 # Status
 
+## 2026-12-11: M1–M4 built, M5's guide
+
+- **Asked by you:** "If there is any work to be done that isn't blocked on a
+  decision about the business or the API design, then I expect you to work on
+  it" (2026-12-11).
+- **Landed:** the core, the runner, `jobstest`, `storetest` (18 cases),
+  `jobs/pgx` and `jobs/jobsschema`, each module's tests passing with `-race`;
+  the pgx store passes the whole suite, the three transactional cases
+  included, on PostgreSQL 16, which CI now runs as a container on Linux. The
+  shared transaction's load: 2,000 runs with one business write each in
+  2.3 s at concurrency 8, about 860 a second, on a local PostgreSQL 16.
+  [guide.md](guide.md) and the CHANGELOG are written.
+- **Decided for you (Claude):** amendments A1–A5 in interface §12, each a
+  clarification or an addition: `ErrCancelRequested` from `Renew`; helpers
+  for stores; a task's context reaching the run's transaction; the test
+  clock's `Watch` and `pgx.Store.Follow`; attempts and `NotAfter` checked by
+  the runner, with zero settings read at run time so `Enqueue` writes what
+  `Schedule` writes.
+- **Next:** release candidate `v0.1.0-rc.1` (and `pgx/`, `jobsschema/`); then
+  the cross-model review and the `jobs` skill, which need a session on your
+  computer, and M6, Confab on jobs/pgx.
+- **Waiting on you:** nothing.
+
 ## 2026-12-11: the interface locked
 
 - **Asked by you:** the lock, on 2026-12-11 (neozp D18), taking Claude's

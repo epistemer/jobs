@@ -550,4 +550,34 @@ Each has a default; all eight took it at the lock of 2026-12-11.
 
 ## 12. Amendments
 
-(none yet)
+Each clarifies or adds; none changes what an app already writes against v0.1.
+
+- **A1 (2026-12-11, Claude): `ErrCancelRequested`.** `Store.Renew` returns
+  `ErrCancelRequested` (`errors.jobs.cancel_requested`, `job cancellation was requested`,
+  `Conflict`) when another process asked to cancel the running job, so the
+  runner cancels the tasks' context at its next heartbeat; the store turns the
+  run's outcome into `Cancelled` whatever it was. `Cancel` from the process
+  that holds the run still cancels at once.
+- **A2 (2026-12-11, Claude): helpers for stores and apps, additive.**
+  `ParsePhase`, `Job.Validate` (the checks `Schedule` runs, for a store's own
+  `Enqueue`), `NewRunID`, `IdempotencyKey(name, key, runID)`, `Filter.PageLimit`,
+  `MaxPayload` (4 KiB), the `Reason*` constants of `Event.Reason`, the
+  `Default*` constants of §8's table, and `Schedule.IsZero`.
+- **A3 (2026-12-11, Claude): a task's context reaches the run's transaction.**
+  On a transactional store, `Put`, `Get`, `List`, `Delete` and `RequestCancel`
+  called with a task's context run in the run's transaction, so `j.Schedule`
+  from a task commits or rolls back with the run (guarantee 3). `Claim`,
+  `Renew`, `Begin` and `Finish` never do. An `Every` schedule whose start is
+  zero starts at the store's time when it is put.
+- **A4 (2026-12-11, Claude): a database store follows the test clock.**
+  `jobstest.Clock.Watch(func(now time.Time))` calls a function now and after
+  every `Advance`; `pgx.Store.Follow(clock)` uses it to move `jobs_now()` on a
+  store built `WithTestClock()`. `pgx.SchemaVersion` (1) is the version
+  `New` checks, written as the `jobs` table's comment.
+- **A5 (2026-12-11, Claude): limits the runner applies.** A job claimed with
+  its attempts past `MaxAttempts` is failed by the runner (reason
+  `lease_lost`) rather than by the store; a first attempt claimed after
+  `NotAfter` is `Expired`. A `MaxAttempts` of 0 and an `Every` schedule's
+  zero timing are stored as 0 and read from the settings when the job runs or
+  is scheduled, so `pgx.Enqueue`, which has no settings, writes the same
+  rows as `Schedule`.
