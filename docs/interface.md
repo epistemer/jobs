@@ -1,12 +1,12 @@
-# jobs — Developer Interface (v0.1, DRAFT for epistemer's lock)
+# jobs — Developer Interface (v0.1, locked)
 
-> Status: **draft, not locked.** Drafted on 2026-12-02 from the design brief
+> Status: **locked by epistemer on 2026-12-11** (neozp D18), with §11's
+> eight points at their defaults. Drafted on 2026-12-02 from the design brief
 > ([brief.md](brief.md) §§4–10, revised to epistemer's answers of Q1–Q14 the
 > same day) and the spikes ([ADR 0001](adr/0001-spikes-s1-s4-bolt-store.md),
-> [ADR 0002](adr/0002-spike-s5-pgx-claim.md)). epistemer locks it (roadmap
-> M0.4); until then every name is a proposal. After the lock, a change needs an
-> amendment, recorded in §12. §11 lists the points the brief and the ADRs leave
-> open; each has a default that an unanswered one takes.
+> [ADR 0002](adr/0002-spike-s5-pgx-claim.md)). epistemer locked it (roadmap
+> M0.4). A change now needs an amendment, recorded in §12. §11 lists the points
+> the brief and the ADRs left open, each settled at its default.
 >
 > Vocabulary (brief §0.1): a **task** is a plain Go func registered by name; a
 > **job** is the stored record naming which tasks to run, when, and with what;
@@ -525,7 +525,7 @@ on jobs (messages' own amendment, v0.5 of messages, after jobs v0.1.0).
 
 ## 11. Open points before the lock
 
-Each has a default; an unanswered one takes it.
+Each has a default; all eight took it at the lock of 2026-12-11.
 
 1. **`Every`'s first run.** Default: at the `Schedule` call (an immediate first
    run), then on the timing's grid; `Starting(t)` sets the first run and the
