@@ -18,7 +18,11 @@ var (
 )
 
 // execute runs one claim to its outcome. It reports whether the tasks ran.
-func (j *Jobs) execute(parent context.Context, c Claim, lease time.Duration) bool {
+//
+// abandon closes when Run stops waiting for the run at shutdown; the
+// heartbeat then stops renewing, so the lease frees the job. RunDue passes
+// nil.
+func (j *Jobs) execute(parent context.Context, c Claim, lease time.Duration, abandon <-chan struct{}) bool {
 	r := c.Run
 	if r.MaxAttempts <= 0 {
 		r.MaxAttempts = j.cfg.maxAttempts()
@@ -35,6 +39,11 @@ func (j *Jobs) execute(parent context.Context, c Claim, lease time.Duration) boo
 	ev := Event{Name: r.Name, Key: r.Key, RunID: r.ID, Attempt: r.Attempt}
 
 	// The cases found at claim (interface §4.1).
+	if c.CancelRequested {
+		// Cancelled while an earlier claim held it: not run again (A6).
+		j.finish(parent, log, c.Token, Outcome{Kind: OutcomeCancelled, Reason: ReasonCancelled}, ev)
+		return false
+	}
 	if r.Attempt > r.MaxAttempts {
 		o := Outcome{Kind: OutcomeFailed, Err: "attempts exhausted: the last attempt did not finish", Reason: ReasonLeaseLost}
 		o.Next, _ = r.Schedule.Next(r.Schedule.At(), started, started)
@@ -75,8 +84,16 @@ func (j *Jobs) execute(parent context.Context, c Claim, lease time.Duration) boo
 
 	scope, err := j.store.Begin(runCtx, c)
 	if err != nil {
-		log.ErrorContext(parent, "jobs: begin", "err", err)
-		j.finish(parent, log, c.Token, j.failure(r, started, t0, fmt.Errorf("jobs: the store could not begin the run: %w", err), ReasonTransient), ev)
+		switch {
+		case context.Cause(runCtx) == errCancelled:
+			j.finish(parent, log, c.Token, Outcome{Kind: OutcomeCancelled, Reason: ReasonCancelled}, ev)
+		case parent.Err() != nil:
+			// A shutdown before the tasks started: no attempt is spent.
+			j.finish(parent, log, c.Token, Outcome{Kind: OutcomeRequeue, Reason: ReasonShutdown}, ev)
+		default:
+			log.ErrorContext(parent, "jobs: begin", "err", err)
+			j.finish(parent, log, c.Token, j.failure(r, started, t0, fmt.Errorf("jobs: the store could not begin the run: %w", err), ReasonTransient), ev)
+		}
 		return false
 	}
 
@@ -92,6 +109,9 @@ func (j *Jobs) execute(parent context.Context, c Claim, lease time.Duration) boo
 		for {
 			select {
 			case <-hbDone:
+				return
+			case <-abandon:
+				log.WarnContext(parent, "jobs: the shutdown wait ended; the lease is no longer renewed and frees the job")
 				return
 			case <-t.C:
 			}
@@ -118,6 +138,12 @@ func (j *Jobs) execute(parent context.Context, c Claim, lease time.Duration) boo
 	failedTask := 0
 	for i, t := range tasks {
 		r.Task = i + 1
+		if i > 0 && tctx.Err() != nil {
+			// The run was cancelled, timed out, lost or shut down while the
+			// previous task finished: the next one doesn't start.
+			err, failedTask = context.Cause(tctx), i+1
+			break
+		}
 		if err = call(tctx, t, r, log); err != nil {
 			failedTask = i + 1
 			break

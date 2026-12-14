@@ -153,9 +153,10 @@ func (s *memStore) Claim(_ context.Context, names []string, lease time.Duration)
 			ScheduledAt:    best.scheduledAt,
 			IdempotencyKey: jobs.IdempotencyKey(j.Name, j.Key, best.runID),
 		},
-		Token:    best.token,
-		LeaseEnd: best.wake,
-		Timeout:  j.Timeout,
+		Token:           best.token,
+		LeaseEnd:        best.wake,
+		Timeout:         j.Timeout,
+		CancelRequested: best.cancelReq,
 	}, true, nil
 }
 

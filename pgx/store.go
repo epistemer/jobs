@@ -321,9 +321,9 @@ func (s *Store) Claim(ctx context.Context, names []string, lease time.Duration) 
 				wake_at = jobs_now() + make_interval(secs => $3)
 			WHERE name = $1 AND key = $2
 			RETURNING sched_kind, sched_at, every_ns, timing, payload, max_attempts, timeout_ns, not_after,
-				scheduled_at, attempts, run_id, token::text, wake_at`, name, key, lease.Seconds()).
+				scheduled_at, attempts, run_id, token::text, wake_at, cancel_requested`, name, key, lease.Seconds()).
 			Scan(&kind, &at, &every, &timing, &r.Payload, &r.MaxAttempts, &timeout, &notAfter,
-				&r.ScheduledAt, &r.Attempt, &r.ID, &c.Token, &c.LeaseEnd)
+				&r.ScheduledAt, &r.Attempt, &r.ID, &c.Token, &c.LeaseEnd, &c.CancelRequested)
 		if err != nil {
 			return err
 		}

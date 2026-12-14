@@ -163,6 +163,7 @@ func (j *Jobs) Run(ctx context.Context) error {
 	slots := make(chan struct{}, n)
 	freed := make(chan struct{}, n)
 	var wg sync.WaitGroup
+	abandon := make(chan struct{})
 	for ctx.Err() == nil {
 		storeErr := false
 		for len(slots) < cap(slots) && ctx.Err() == nil && len(names) > 0 {
@@ -182,7 +183,7 @@ func (j *Jobs) Run(ctx context.Context) error {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				j.execute(ctx, c, lease)
+				j.execute(ctx, c, lease, abandon)
 				<-slots
 				select {
 				case freed <- struct{}{}:
@@ -223,6 +224,7 @@ func (j *Jobs) Run(ctx context.Context) error {
 	case <-done:
 		return nil
 	case <-t.C:
+		close(abandon) // the runs still going stop renewing their leases
 		return ErrShutdownTimeout
 	}
 }
@@ -248,7 +250,7 @@ func (j *Jobs) RunDue(ctx context.Context) (int, error) {
 		if !ok {
 			return n, nil
 		}
-		if j.execute(ctx, c, lease) {
+		if j.execute(ctx, c, lease, nil) {
 			n++
 		}
 	}
