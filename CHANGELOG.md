@@ -3,6 +3,32 @@
 Each module is tagged on its own: `vX.Y.Z` for `github.com/epistemer/jobs`,
 `pgx/vX.Y.Z` and `jobsschema/vX.Y.Z` for the nested modules.
 
+## v0.1.0 — unreleased
+
+Fixes from the cross-model review of 2026-12-14, each with a test that failed
+on rc.1, and amendment A6.
+
+### jobs
+
+- A job cancelled while another runner held it is no longer run again when
+  that runner dies: `Claim.CancelRequested` (A6) makes the next claim finish
+  it `Cancelled`.
+- After `Run` returns `ErrShutdownTimeout`, the runs it gave up on stop
+  renewing their leases, so another runner can take the job over.
+- A shutdown between `Claim` and `Begin` puts the run back uncounted, instead
+  of spending an attempt (and failing a `MaxAttempts` 1 job).
+- A task no longer starts after the run's context ended during the previous
+  task.
+
+### pgx
+
+- `Claim` returns `cancel_requested` as `Claim.CancelRequested`.
+
+### storetest
+
+- `CancelSurvivesTakeover`: a cancel requested under one claim reaches the
+  next claim, and a moved job drops it.
+
 ## v0.1.0-rc.1 — 2026-12-11
 
 The first release candidate of v0.1, built to the locked

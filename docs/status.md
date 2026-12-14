@@ -1,5 +1,20 @@
 # Status
 
+## 2026-12-14: fixes from the cross-model review
+
+- **Fixed** four findings of the 2026-12-14 Gemini review, each with a test
+  that failed on rc.1: a cancelled job ran again on takeover, the lease kept
+  renewing after `ErrShutdownTimeout`, a shutdown before `Begin` spent an
+  attempt, and a task started after the previous one's context ended. The
+  first needed amendment A6 (`Claim.CancelRequested`), additive.
+- **Not fixed** (left for a later look): a cancel that lands while a fast task
+  commits gives `cancelled` with a `done` event; `Cancel` or `Schedule` inside
+  a task acts before the transaction commits; `pgx.Wait` overflows for very far
+  schedules; `maybePrune` uses the runner's clock.
+- **Not yet reviewed** by a second model.
+- **Release:** tag `v0.1.0`, then a commit moving `pgx/` and `jobsschema/` off
+  `v0.1.0-rc.1` and its replace, then `pgx/v0.1.0` and `jobsschema/v0.1.0`.
+
 ## 2026-12-11: M1–M4 built, M5's guide
 
 - **Asked by you:** "If there is any work to be done that isn't blocked on a

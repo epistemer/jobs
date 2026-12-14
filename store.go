@@ -60,6 +60,10 @@ type Claim struct {
 	Token    string    // an unguessable opaque value, new at every claim
 	LeaseEnd time.Time // on the store's clock: the claim's time plus the lease
 	Timeout  time.Duration
+	// CancelRequested is set when a cancel was requested while an earlier
+	// claim held the job: the runner finishes it Cancelled without running it
+	// (amendment A6).
+	CancelRequested bool
 }
 
 // Scope is one run's unit of work. A store with transactions makes the tasks'

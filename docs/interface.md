@@ -317,10 +317,11 @@ type Store interface {
 }
 
 type Claim struct {
-	Run      Run
-	Token    string    // an unguessable opaque value, new at every claim
-	LeaseEnd time.Time
-	Timeout  time.Duration
+	Run             Run
+	Token           string    // an unguessable opaque value, new at every claim
+	LeaseEnd        time.Time
+	Timeout         time.Duration
+	CancelRequested bool // A6
 }
 
 // Scope is one run's unit of work. A store with transactions makes the tasks'
@@ -581,3 +582,12 @@ Each clarifies or adds; none changes what an app already writes against v0.1.
   zero timing are stored as 0 and read from the settings when the job runs or
   is scheduled, so `pgx.Enqueue`, which has no settings, writes the same
   rows as `Schedule`.
+- **A6 (2026-12-14, Claude, from the cross-model review): runs that must not
+  go on.** `Claim.CancelRequested` reports a cancel requested while an earlier
+  claim held the job; the runner then finishes it `Cancelled` without running
+  it, so a cancel survives the death of the runner that held the job. A
+  shutdown that lands between `Claim` and `Begin` puts the run back
+  uncounted, as a shutdown during the tasks does. Once `Run` returns
+  `ErrShutdownTimeout`, the runs it gave up on stop renewing their leases, so
+  the lease frees the job as §4.1 says. A task whose run's context ended
+  (cancel, timeout, lost lease, shutdown) is the last one to start.

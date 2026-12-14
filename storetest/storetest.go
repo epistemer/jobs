@@ -44,6 +44,7 @@ func Run(t *testing.T, new func(t *testing.T, c *jobstest.Clock) jobs.Store) {
 		{"EveryFailedRunKeepsSchedule", testEveryFailed},
 		{"Expired", testExpired},
 		{"CancelQueuedAndRunning", testCancel},
+		{"CancelSurvivesTakeover", testCancelTakeover},
 		{"Wait", testWait},
 		{"PagingAndPrune", testPaging},
 		{"TxCommitTogether", testTxCommit},
@@ -467,6 +468,34 @@ func testCancel(t *testing.T, e *env) {
 	}
 	jobstest.RunDue(t, j)
 	jobstest.AssertPhase(t, j, "tick", "1", jobs.Cancelled)
+}
+
+// A cancel requested while one claim held the job reaches the next claim,
+// and only that one (amendment A6).
+func testCancelTakeover(t *testing.T, e *env) {
+	e.put(jobs.Job{Name: "a", Key: "1", Schedule: jobs.At(now(e))})
+	c1, _ := e.claim("a")
+	if c1.CancelRequested {
+		t.Fatal("a fresh claim says a cancel was requested")
+	}
+	if _, err := e.s.RequestCancel(e.ctx, "a", "1"); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.Advance(2 * time.Minute)
+	c2, ok := e.claim("a")
+	if !ok || !c2.CancelRequested {
+		t.Fatalf("takeover after a cancel: %+v, %v", c2, ok)
+	}
+	if err := e.s.Finish(e.ctx, c2.Token, jobs.Outcome{Kind: jobs.OutcomeCancelled}); err != nil {
+		t.Fatal(err)
+	}
+	if p := e.get("a", "1").Phase; p != jobs.Cancelled {
+		t.Errorf("phase %s", p)
+	}
+	e.put(jobs.Job{Name: "a", Key: "1", Schedule: jobs.At(now(e))})
+	if c3, ok := e.claim("a"); !ok || c3.CancelRequested {
+		t.Errorf("a moved job kept the cancel: %+v, %v", c3, ok)
+	}
 }
 
 func testWait(t *testing.T, e *env) {
