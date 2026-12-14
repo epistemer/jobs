@@ -6,7 +6,7 @@ tool github.com/epistemer/cfgx/cmd/cfgx
 
 require (
 	github.com/epistemer/cfgx v0.5.0
-	github.com/epistemer/jobs v0.1.0-rc.1
+	github.com/epistemer/jobs v0.1.0
 	github.com/spf13/cobra v1.10.2
 )
 
@@ -23,5 +23,3 @@ require (
 	golang.org/x/tools v0.52.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
-
-replace github.com/epistemer/jobs => ../

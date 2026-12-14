@@ -23,6 +23,8 @@ on rc.1, and amendment A6.
 ### pgx
 
 - `Claim` returns `cancel_requested` as `Claim.CancelRequested`.
+- `pgx/` and `jobsschema/` require `jobs v0.1.0` with no replace, for the
+  `pgx/v0.1.0` and `jobsschema/v0.1.0` tags.
 
 ### storetest
 
