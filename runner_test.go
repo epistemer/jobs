@@ -220,10 +220,21 @@ func TestLeaseLostCancelsTheTasks(t *testing.T) {
 	if st := f.state(t, "long", "1"); st.Phase != jobs.Running {
 		t.Fatalf("the heartbeat lost the lease: %+v", st)
 	}
-	f.clock.Advance(time.Hour)
-	c, ok, err := f.store.Claim(f.ctx, []string{"long"}, time.Hour) // another process takes over
-	if err != nil || !ok {
-		t.Fatal("no takeover", err)
+	// Another process takes over. A renewal that lands between Advance and
+	// Claim gives the lease a fresh end, so move the clock again until the
+	// claim gets in first.
+	var c jobs.Claim
+	for i := 0; ; i++ {
+		f.clock.Advance(time.Hour)
+		var ok bool
+		var err error
+		c, ok, err = f.store.Claim(f.ctx, []string{"long"}, time.Hour)
+		if err != nil || (!ok && i == 100) {
+			t.Fatal("no takeover", err)
+		}
+		if ok {
+			break
+		}
 	}
 	select {
 	case <-done:
