@@ -591,3 +591,22 @@ Each clarifies or adds; none changes what an app already writes against v0.1.
   `ErrShutdownTimeout`, the runs it gave up on stop renewing their leases, so
   the lease frees the job as §4.1 says. A task whose run's context ended
   (cancel, timeout, lost lease, shutdown) is the last one to start.
+- **A7 (2026-12-16, Claude, for epistemer's "no magic strings"): declared
+  kinds, additive.** A job name can be declared once as a Go value, so the
+  code that handles, schedules and cancels its jobs can't misspell it:
+
+  ```go
+  type Kind struct{ /* the name */ }
+
+  func Declare(name string) Kind      // panics on an invalid name or a second Declare of it
+  func Kinds() []Kind                 // the process's kinds, sorted by name
+  func LookupKind(name string) (Kind, bool)
+  func (k Kind) Name() string         // Job.Name, Run.Name, Event.Name of its jobs
+  func (k Kind) String() string
+  func (k Kind) IsZero() bool
+  func (k Kind) Job(key string, s Schedule) Job
+  func (j *Jobs) HandleKind(k Kind, task Task, more ...Task) // panics on the zero Kind, and as Handle
+  ```
+
+  `Handle`, `Job.Name` and the store keep their strings, so nothing an app
+  wrote against v0.1 changes; the guide and the package example use kinds.
