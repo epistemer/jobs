@@ -13,6 +13,8 @@ https://github.com/epistemer/jobs; docs/interface.md is the full contract
 (locked) and docs/guide.md the how-to. Load the `errors` and `i18n` skills
 too, and `cfgx` for `jobsschema`.
 
+Release tags this skill is written for: `v0.1.0`, `jobsschema/v0.1.0`, `pgx/v0.1.0`.
+
 ## The model
 
 - A **task** is a plain Go func, `func(ctx, jobs.Run) error`, registered under
