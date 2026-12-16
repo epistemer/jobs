@@ -1,5 +1,21 @@
 # Status
 
+## 2026-12-16: declared kinds (A7)
+
+- **Asked by you** (neozp, "no magic strings"): job names as typed values
+  that business code declares and uses everywhere, checked when the app is
+  built.
+- **Landed** (pull request, not merged): amendment A7, additive.
+  `jobs.Declare(name)` returns a `Kind`; `HandleKind`, `Kind.Job`,
+  `Kind.Name`, `Kinds` and `LookupKind`. The guide and the package example
+  use kinds.
+- **Decided for you (defaults):** additive, so `Handle` and `Job.Name` keep
+  their strings and nothing written against v0.1 breaks; a second `Declare`
+  of a name panics, as a second `Handle` does; `Kinds()` is sorted by name;
+  the kind carries no payload type (a payload stays bytes).
+- **Next:** the cross-model review, then `v0.2.0`.
+- **Waiting on you:** the review on your computer, then the tag.
+
 ## 2026-12-14: fixes from the cross-model review
 
 - **Fixed** four findings of the 2026-12-14 Gemini review, each with a test

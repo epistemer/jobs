@@ -12,20 +12,32 @@ well.
 // Apply pgx.Schema (or the files of pgx.Migrations) with your migration tool first.
 store, err := pgx.New(pool)
 j, err := jobs.New(store, settings) // settings satisfies jobs.Config
-j.Handle("invoice.close", closeInvoice)
-j.Handle("reminders.reconcile", reconcileReminders)
+j.HandleKind(CloseInvoice, closeInvoice)
+j.HandleKind(ReconcileReminders, reconcileReminders)
 go j.Run(ctx) // returns when ctx ends and the running tasks return
 ```
 
-Register every name before `Run`; a runner claims only the names it handles,
+Declare each kind of job once, at package level, beside the code that
+schedules it, and name it by that value everywhere: a misspelt kind doesn't
+compile, and `jobs.Kinds()` lists them all at run time.
+
+```go
+var (
+	CloseInvoice       = jobs.Declare("invoice.close")
+	ReconcileReminders = jobs.Declare("reminders.reconcile")
+)
+```
+
+Register every kind before `Run`; a runner claims only the names it handles,
 so two apps can share one table.
 
-Schedule a job by its name and key. Scheduling the same pair again moves it;
+Schedule a job by its kind and key. Scheduling the same pair again moves it;
 `Cancel` withdraws it.
 
 ```go
-j.Schedule(ctx, jobs.Job{Name: "invoice.close", Key: invoiceID, Schedule: jobs.At(dueAt)})
-j.Schedule(ctx, jobs.Job{Name: "reminders.reconcile", Key: "all", Schedule: jobs.Every(15 * time.Minute)})
+j.Schedule(ctx, CloseInvoice.Job(invoiceID, jobs.At(dueAt)))
+j.Schedule(ctx, ReconcileReminders.Job("all", jobs.Every(15*time.Minute)))
+j.Cancel(ctx, CloseInvoice.Name(), invoiceID)
 ```
 
 To schedule a job in the same transaction as the change that caused it, use

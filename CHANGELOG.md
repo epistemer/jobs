@@ -3,6 +3,17 @@
 Each module is tagged on its own: `vX.Y.Z` for `github.com/epistemer/jobs`,
 `pgx/vX.Y.Z` and `jobsschema/vX.Y.Z` for the nested modules.
 
+## Unreleased — v0.2.0
+
+### jobs
+
+- Declared kinds (amendment A7, additive): `jobs.Declare("invoice.remind")`
+  returns a `Kind`, a job name as a Go value, and `HandleKind`,
+  `Kind.Job(key, schedule)`, `Kind.Name()`, `Kinds()` and `LookupKind` let an
+  app handle, schedule, cancel and list its jobs without writing the name
+  twice. A second `Declare` of a name panics. `Handle` and `Job.Name` are
+  unchanged.
+
 ## v0.1.0 — 2026-12-14
 
 Fixes from the cross-model review of 2026-12-14, each with a test that failed
