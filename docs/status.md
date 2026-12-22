@@ -1,5 +1,19 @@
 # Status
 
+## 2026-12-16: project skills for Claude and Gemini (docs and CI only)
+
+- **Asked by you:** "Add skills to the repos" (2026-12-16): the neozp skills
+  lived only in `~/.claude/skills` on one computer, so cloud sessions and agy
+  never loaded them.
+- **Landed:** `.claude/skills/jobs/SKILL.md`, brought up to this repository's
+  current release, plus neozp's design rules (`.claude/skills/neozp/`,
+  vendored from epistemer/neozp); identical copies in `.agents/skills/` for
+  agy; `AGENTS.md` with a Skills section, which `CLAUDE.md` and
+  `GEMINI.md` import; a `Skills` CI job running neozp's `tools/agents/check`
+  (copies identical, the skill changed with the API, release tags listed).
+- **Next:** update the skill in the same pull request as any public API
+  change.
+
 ## 2026-12-14: fixes from the cross-model review
 
 - **Fixed** four findings of the 2026-12-14 Gemini review, each with a test
