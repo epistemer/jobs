@@ -1,6 +1,6 @@
 ---
 name: jobs
-description: How to use jobs (github.com/epistemer/jobs), neozp's background-job package, which runs work later than the request that asked for it or on a schedule, at least once and never in two processes at a time. Use it when wiring a runner into an app (jobs.New, Config, the jobsschema cfgx group, Handle, Run, RunDue, WithRecorder, WithLogger), declaring job names once and registering tasks, scheduling, moving or cancelling jobs (Job, At, Every with Timed and Starting, Schedule, Cancel, Get, List, Filter, State, Phase, PhaseLabel), writing tasks that may run twice (Run.IdempotencyKey, the shared transaction pgx.Tx, Timeout, NotAfter), failing or retrying (Permanent, RetryAfter, MaxAttempts, the errors.jobs.* errors), enqueuing a job in the app's own PostgreSQL transaction (jobs/pgx: New, Schema, Migrations, Enqueue, Tx), building an activity page from List and the Recorder's Events, testing with jobstest (NewClock, NewStore, RunDue, AssertRan, AssertFailed, AssertPhase, RunTwice, Recorder) and pgx.WithTestClock/Follow, or writing a store of one's own against storetest.Run.
+description: How to use jobs (github.com/epistemer/jobs), neozp's background-job package, which runs work later than the request that asked for it or on a schedule, at least once, one process claiming each job under a lease, with commits fenced by it. Use it when wiring a runner into an app (jobs.New, Config, the jobsschema cfgx group, Handle, Run, RunDue, WithRecorder, WithLogger), declaring job names once and registering tasks, scheduling, moving or cancelling jobs (Job, At, Every with Timed and Starting, Schedule, Cancel, Get, List, Filter, State, Phase, PhaseLabel), writing tasks that may run twice (Run.IdempotencyKey, the shared transaction pgx.Tx, Timeout, NotAfter), failing or retrying (Permanent, RetryAfter, MaxAttempts, the errors.jobs.* errors), enqueuing a job in the app's own PostgreSQL transaction (jobs/pgx: New, Schema, Migrations, Enqueue, Tx), building an activity page from List and the Recorder's Events, testing with jobstest (NewClock, NewStore, RunDue, AssertRan, AssertFailed, AssertPhase, RunTwice, Recorder) and pgx.WithTestClock/Follow, or writing a store of one's own against storetest.Run.
 ---
 
 # Using jobs
@@ -17,7 +17,7 @@ Release tags this skill is written for: `v0.1.0`, `jobsschema/v0.1.0`, `pgx/v0.1
 
 ## The model
 
-- A **task** is a plain Go func, `func(ctx, jobs.Run) error`, registered under
+- A **task** is a plain Go func, `func(context.Context, jobs.Run) error`, registered under
   a job **name**. A **job** is the stored record `(Name, Key)` saying which
   name's tasks run, when, and with what `Payload`. A **run** is one execution
   of those tasks, in order; the first error stops it.
@@ -69,7 +69,7 @@ func (n JobName) Cancel(ctx context.Context, j *jobs.Jobs, key string) error {
   one is `ErrInvalid` from `Schedule`, a panic from `Handle`.
 - Names are stored in the table: renaming one orphans the jobs already
   scheduled under the old name. Treat them as permanent.
-- Use jobs' own typed values, not their strings: `jobs.Done`, not `"done"`
+- Use jobs' own typed values and named constants, not their strings: `jobs.Done`, not `"done"`
   (`jobs.ParsePhase` reads one back); `jobs.ReasonTimeout`, not `"timeout"`;
   `jobs.AfterFinish`, not `"after_finish"`.
 
@@ -85,7 +85,7 @@ j, err := jobs.New(store, cfg,  // cfg: the generated *settings.Serve, which sat
 )
 InvoiceClose.Handle(j, closeInvoice)
 RemindersReconcile.Handle(j, reconcileReminders)
-go func() { errc <- j.Run(ctx) }() // returns when ctx ends and the running tasks return
+go func() { errc <- j.Run(ctx) }() // after ctx ends, waits up to jobs.shutdown_timeout for running tasks
 ```
 
 - Import the store as `jobspgx "github.com/epistemer/jobs/pgx"`: its package
@@ -95,15 +95,18 @@ go func() { errc <- j.Run(ctx) }() // returns when ctx ends and the running task
   `ErrAlreadyRunning`.
 - `cfg` may be nil: every default of the settings table (`jobs.Default*`). A
   zero or negative setting at run time is its default.
-- `Run` waits up to `jobs.shutdown_timeout` for running tasks, then returns
-  `ErrShutdownTimeout`; the lease then frees the job for another process. A
-  run cut off by shutdown goes back to `Queued`, its attempt not counted.
+- When `ctx` ends, `Run` waits up to `jobs.shutdown_timeout` for running
+  tasks. A task that stops in that time goes back to `Queued`, its attempt
+  not counted. If one outlives the wait, `Run` returns `ErrShutdownTimeout`
+  and that job stays `Running` until its lease expires; another process
+  then claims it, and that attempt counts.
 - Two apps can share the table: each claims only the names it handles. A
   scheduled name nobody handles is never claimed.
 - Settings (`jobs.*`): `concurrency` (1, read when `Run` starts), `lease`
   (5m), `max_attempts` (5), `retry.max_backoff` (1h), `poll` (30s),
   `shutdown_timeout` (30s), `retention` (720h), `schedule.every` (`anchored`;
-  read when a job is scheduled and stored with it). Size the pool for
+  `Jobs.Schedule` stores it with the job; a job `pgx.Enqueue` writes without
+  `jobs.Timed` reads it when it runs). Size the pool for
   `concurrency` plus the heartbeats.
 
 ## Scheduling
@@ -227,8 +230,11 @@ jobstest.RunTwice(t, j, string(InvoiceClose), "inv-2", func() any { return provi
   fails if `effects` reads two different values. Both attempts share one
   scope, so `effects` sees what was done outside the store's transaction.
 - `jobstest.NewStore` has no transactions: test the rollback behaviour on
-  pgx. Build the store `jobspgx.New(pool, jobspgx.WithTestClock())` and call
-  `store.Follow(clock)`, so `jobs_now()` moves with `clock.Advance`.
+  pgx. Build the store `jobspgx.New(pool, jobspgx.WithTestClock())`, call
+  `store.Follow(clock)` (check its error), so `jobs_now()` moves with
+  `clock.Advance`, and pass `jobs.WithClock(clock)` to `jobs.New`: the pgx
+  store has no `Now`, so `Jobs` would otherwise stamp events and prune by
+  the system clock.
 - A store of one's own runs `storetest.Run(t, func(t *testing.T, c
   *jobstest.Clock) jobs.Store { … })`; a transactional one also runs the
   transactional cases. Store authors use `Job.Validate`, `NewRunID`,
@@ -246,8 +252,10 @@ jobstest.RunTwice(t, j, string(InvoiceClose), "inv-2", func() any { return provi
   into several jobs with their own keys.
 - Expecting exactly once: it's at least once. Use the idempotency key for
   anything outside the database.
-- Changing `jobs.schedule.every` later doesn't move jobs already scheduled:
-  the timing is stored with each job.
+- Changing `jobs.schedule.every` later doesn't move jobs already scheduled
+  through `Jobs.Schedule`: the timing is stored with each job. A job
+  `pgx.Enqueue` wrote without `jobs.Timed` stores none, and follows the new
+  setting.
 - `pgx.Enqueue`d jobs wait for the next poll (up to `jobs.poll`); there is no
   `LISTEN/NOTIFY` before v0.2.
 - Not in v0.1: cron and time zones, the bbolt store, pause and resume,
@@ -269,7 +277,10 @@ brief.
 
 This file lives in jobs's repository at `.claude/skills/jobs/SKILL.md`
 (https://github.com/epistemer/jobs), with an identical copy for agy at
-`.agents/skills/jobs/SKILL.md`. When the public API changes, update this file
-in the same pull request, bump the "Written for" line, and copy it over the
-`.agents` copy; CI fails when the copies differ. Apps vendor
+`.agents/skills/jobs/SKILL.md`. When the exported API changes, update this file
+in the same pull request and copy it over the `.agents` copy. When you
+prepare a release, bump the "Written for" line and add the new tag to the
+line "Release tags this skill is written for:". CI (neozp's
+`tools/agents/check`) fails when the copies differ, when the API changed but
+this file didn't, and when a release or a pushed tag isn't on that line. Apps vendor
 it with neozp's `tools/skills/sync`.
