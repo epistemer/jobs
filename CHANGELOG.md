@@ -10,8 +10,10 @@ Each module is tagged on its own: `vX.Y.Z` for `github.com/epistemer/jobs`,
 - Declared kinds (amendment A7, additive): `jobs.Declare("invoice.remind")`
   returns a `Kind`, a job name as a Go value, and `HandleKind`,
   `Kind.Job(key, schedule)`, `Kind.Name()`, `Kinds()` and `LookupKind` let an
-  app handle, schedule, cancel and list its jobs without writing the name
-  twice. A second `Declare` of a name panics. `Handle` and `Job.Name` are
+  app handle and schedule its jobs without writing the name twice.
+  `CancelKind`, `GetKind` and `ListKind` (amendment A8) are `Cancel`, `Get` and
+  `List` for a kind; they refuse the zero `Kind` with `ErrInvalid`, where its
+  empty name in a `Filter` would list every job. A second `Declare` of a name panics. `Handle` and `Job.Name` are
   unchanged.
 
 ## v0.1.0 — 2026-12-14

@@ -610,3 +610,20 @@ Each clarifies or adds; none changes what an app already writes against v0.1.
 
   `Handle`, `Job.Name` and the store keep their strings, so nothing an app
   wrote against v0.1 changes; the guide and the package example use kinds.
+- **A8 (2026-12-22, Claude, from the cross-model review): a kind instead of its
+  name, additive.** `Kind.Name()` of a `Kind` that was never set, or that
+  `LookupKind` didn't find, is `""`, and `Filter{Name: ""}` lists every job, so
+  one missing value turned "this kind's jobs" into all of them; and `Cancel` and
+  `Get` take two strings, so a key and a name swapped compile and read as
+  `ErrNotFound`. Three methods take the kind itself:
+
+  ```go
+  func (j *Jobs) CancelKind(ctx context.Context, k Kind, key string) error
+  func (j *Jobs) GetKind(ctx context.Context, k Kind, key string) (State, error)
+  func (j *Jobs) ListKind(ctx context.Context, k Kind, f Filter) (page []State, next string, err error)
+  ```
+
+  Each is `ErrInvalid` for the zero `Kind`, before the store is asked;
+  `ListKind` also for an `f.Name` that is another kind's. `HandleKind` still
+  panics on it, since that is a mistake found at start. `Cancel`, `Get`, `List`
+  and `Filter` are unchanged.

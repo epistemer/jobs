@@ -8,7 +8,10 @@
 // run, when, and with what payload. A run is one execution of a job's tasks; a
 // phase is where a job is.
 //
+//	// At package level, once: a second Declare of a name panics.
 //	var RemindInvoice = jobs.Declare("invoice.remind")
+//
+// Then, where the app starts:
 //
 //	j, err := jobs.New(store, settings)
 //	j.HandleKind(RemindInvoice, remind)

@@ -1,5 +1,32 @@
 # Status
 
+## 2026-12-22: the review of declared kinds (A8)
+
+- **Reviewed** by Gemini Neon (High), the cross-model review A7 waited for.
+- **Fixed:** an unset `Kind` in a filter listed every job. `CancelKind`,
+  `GetKind` and `ListKind` (amendment A8, additive) take the kind itself and
+  refuse the zero one. The guide's remaining examples use kinds, and it says
+  what `Declare` does not cover: other processes on the same table, names only
+  `Handle` was given, a `Declare` in a test's body. `kinds` is behind a
+  read-write lock. The missing tests the review listed are added.
+- **Not taken:** a check at start that every declared kind has a handler
+  (`UnhandledKinds`, the review's second finding). It would be new API rather
+  than a fix, and a process may well declare kinds another one handles.
+- **Next:** a Gemini look at these fixes, which are Claude's, then `v0.2.0`.
+- **Waiting on you:** nothing.
+
+### Postmortem: an unset kind listed every job
+
+- **How it got in:** A7 made the name a Go value but gave it back to `List`,
+  `Cancel` and `Get` as text, through `Name()`. The zero `Kind`'s name is the
+  one text that `Filter` reads as "all". A7 guarded the zero `Kind` in
+  `HandleKind` and in `Validate`, and missed the three calls it added no method
+  for.
+- **Why nothing caught it:** the tests used `Name()` only on declared kinds,
+  and none listed, cancelled or read a job through a kind at all.
+- **What catches it now:** `TestZeroKindIsRefusedEverywhere` gives an unset
+  and an unknown kind to every method that takes one.
+
 ## 2026-12-16: declared kinds (A7)
 
 - **Asked by you** (neozp, "no magic strings"): job names as typed values
