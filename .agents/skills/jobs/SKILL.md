@@ -96,8 +96,9 @@ go func() { errc <- j.Run(ctx) }() // after ctx ends, waits up to jobs.shutdown_
 - `cfg` may be nil: every default of the settings table (`jobs.Default*`). A
   zero or negative setting at run time is its default.
 - When `ctx` ends, `Run` waits up to `jobs.shutdown_timeout` for running
-  tasks. A task that stops in that time goes back to `Queued`, its attempt
-  not counted. If one outlives the wait, `Run` returns `ErrShutdownTimeout`
+  tasks. A task that finishes in that time commits as usual; one cut off by
+  shutdown (it returns the context's error) goes back to `Queued`, its
+  attempt not counted. If one outlives the wait, `Run` returns `ErrShutdownTimeout`
   and that job stays `Running` until its lease expires; another process
   then claims it, and that attempt counts.
 - Two apps can share the table: each claims only the names it handles. A
