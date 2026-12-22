@@ -1,5 +1,58 @@
 # Status
 
+## 2026-12-22: the review of declared kinds (A8)
+
+- **Reviewed** by Gemini Neon (High), the cross-model review A7 waited for.
+- **Fixed:** an unset `Kind` in a filter listed every job. `CancelKind`,
+  `GetKind` and `ListKind` (amendment A8, additive) take the kind itself and
+  refuse the zero one. The guide's remaining examples use kinds, and it says
+  what `Declare` does not cover: other processes on the same table, names only
+  `Handle` was given, a `Declare` in a test's body. `kinds` is behind a
+  read-write lock. The missing tests the review listed are added.
+- **Not taken:** a check at start that every declared kind has a handler
+  (`UnhandledKinds`, the review's second finding). It would be new API rather
+  than a fix, and a process may well declare kinds another one handles.
+- **Second look** by Neon at these fixes, the same day: no new defects. A8 now
+  says why there is no handler check, and two tests it missed are added: the
+  zero `Kind` is refused before the store is asked, and a recorder finds an
+  event's kind.
+- **Skill** updated for `v0.2.0` after its pull request (#12) merged: declared
+  kinds in place of the app's own name type.
+  Neon read it and found gaps, now filled:
+  examples that dropped errors, a task that ignored a missing transaction
+  while the test example ran it on a store with none, and `ListKind`'s rule on
+  `Filter.Name`. Nothing but a cross-model look checks a skill's sentences.
+- **Next:** the merge, then `v0.2.0`.
+- **Waiting on you:** nothing.
+
+### Postmortem: an unset kind listed every job
+
+- **How it got in:** A7 made the name a Go value but gave it back to `List`,
+  `Cancel` and `Get` as text, through `Name()`. The zero `Kind`'s name is the
+  one text that `Filter` reads as "all". A7 guarded the zero `Kind` in
+  `HandleKind` and in `Validate`, and missed the three calls it added no method
+  for.
+- **Why nothing caught it:** the tests used `Name()` only on declared kinds,
+  and none listed, cancelled or read a job through a kind at all.
+- **What catches it now:** `TestZeroKindIsRefusedEverywhere` gives an unset
+  and an unknown kind to every method that takes one.
+
+## 2026-12-16: declared kinds (A7)
+
+- **Asked by you** (neozp, "no magic strings"): job names as typed values
+  that business code declares and uses everywhere, checked when the app is
+  built.
+- **Landed** (pull request, not merged): amendment A7, additive.
+  `jobs.Declare(name)` returns a `Kind`; `HandleKind`, `Kind.Job`,
+  `Kind.Name`, `Kinds` and `LookupKind`. The guide and the package example
+  use kinds.
+- **Decided for you (defaults):** additive, so `Handle` and `Job.Name` keep
+  their strings and nothing written against v0.1 breaks; a second `Declare`
+  of a name panics, as a second `Handle` does; `Kinds()` is sorted by name;
+  the kind carries no payload type (a payload stays bytes).
+- **Next:** the cross-model review, then `v0.2.0`.
+- **Waiting on you:** the review on your computer, then the tag.
+
 ## 2026-12-16: project skills for Claude and Gemini (docs and CI only)
 
 - **Asked by you:** "Add skills to the repos" (2026-12-16): the neozp skills

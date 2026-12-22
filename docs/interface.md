@@ -591,3 +591,42 @@ Each clarifies or adds; none changes what an app already writes against v0.1.
   `ErrShutdownTimeout`, the runs it gave up on stop renewing their leases, so
   the lease frees the job as §4.1 says. A task whose run's context ended
   (cancel, timeout, lost lease, shutdown) is the last one to start.
+- **A7 (2026-12-16, Claude, for epistemer's "no magic strings"): declared
+  kinds, additive.** A job name can be declared once as a Go value, so the
+  code that handles, schedules and cancels its jobs can't misspell it:
+
+  ```go
+  type Kind struct{ /* the name */ }
+
+  func Declare(name string) Kind      // panics on an invalid name or a second Declare of it
+  func Kinds() []Kind                 // the process's kinds, sorted by name
+  func LookupKind(name string) (Kind, bool)
+  func (k Kind) Name() string         // Job.Name, Run.Name, Event.Name of its jobs
+  func (k Kind) String() string
+  func (k Kind) IsZero() bool
+  func (k Kind) Job(key string, s Schedule) Job
+  func (j *Jobs) HandleKind(k Kind, task Task, more ...Task) // panics on the zero Kind, and as Handle
+  ```
+
+  `Handle`, `Job.Name` and the store keep their strings, so nothing an app
+  wrote against v0.1 changes; the guide and the package example use kinds.
+- **A8 (2026-12-22, Claude, from the cross-model review): a kind instead of its
+  name, additive.** `Kind.Name()` of a `Kind` that was never set, or that
+  `LookupKind` didn't find, is `""`, and `Filter{Name: ""}` lists every job, so
+  one missing value turned "this kind's jobs" into all of them; and `Cancel` and
+  `Get` take two strings, so a key and a name swapped compile and read as
+  `ErrNotFound`. Three methods take the kind itself:
+
+  ```go
+  func (j *Jobs) CancelKind(ctx context.Context, k Kind, key string) error
+  func (j *Jobs) GetKind(ctx context.Context, k Kind, key string) (State, error)
+  func (j *Jobs) ListKind(ctx context.Context, k Kind, f Filter) (page []State, next string, err error)
+  ```
+
+  Each is `ErrInvalid` for the zero `Kind`, before the store is asked;
+  `ListKind` also for an `f.Name` that is another kind's. `HandleKind` still
+  panics on it, since that is a mistake found at start. `Cancel`, `Get`, `List`
+  and `Filter` are unchanged. Not added: a check that every declared kind has a
+  handler. `Kinds()` is the process's, and a process may schedule a kind that
+  another one handles (§4: a name with no task is allowed), so only the app
+  knows which kinds a runner must handle.

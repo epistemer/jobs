@@ -135,7 +135,7 @@ type State struct {
 
 // Filter selects the jobs List returns.
 type Filter struct {
-	Name   string  // exact; empty: all
+	Name   string  // exact; empty: all (for a declared kind, ListKind)
 	Phases []Phase // empty: all
 	Limit  int     // 0: 50; at most 500
 	Cursor string  // from a previous List; empty for the first page

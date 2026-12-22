@@ -12,21 +12,47 @@ well.
 // Apply pgx.Schema (or the files of pgx.Migrations) with your migration tool first.
 store, err := pgx.New(pool)
 j, err := jobs.New(store, settings) // settings satisfies jobs.Config
-j.Handle("invoice.close", closeInvoice)
-j.Handle("reminders.reconcile", reconcileReminders)
+j.HandleKind(CloseInvoice, closeInvoice)
+j.HandleKind(ReconcileReminders, reconcileReminders)
 go j.Run(ctx) // returns when ctx ends and the running tasks return
 ```
 
-Register every name before `Run`; a runner claims only the names it handles,
-so two apps can share one table.
-
-Schedule a job by its name and key. Scheduling the same pair again moves it;
-`Cancel` withdraws it.
+Declare each kind of job once, at package level, beside the code that
+schedules it, and name it by that value everywhere: a misspelt kind doesn't
+compile, and `jobs.Kinds()` lists them all at run time.
 
 ```go
-j.Schedule(ctx, jobs.Job{Name: "invoice.close", Key: invoiceID, Schedule: jobs.At(dueAt)})
-j.Schedule(ctx, jobs.Job{Name: "reminders.reconcile", Key: "all", Schedule: jobs.Every(15 * time.Minute)})
+var (
+	CloseInvoice       = jobs.Declare("invoice.close")
+	ReconcileReminders = jobs.Declare("reminders.reconcile")
+)
 ```
+
+`Declare` panics on a name declared twice, so call it at package level only, in
+tests too: one in a test's body panics when the test runs again in the same
+process (`go test -count=2`).
+
+Register every kind before `Run`; a runner claims only the names it handles,
+so two apps can share one table. `Declare` keeps names apart within one
+process only: apps that share a table give their kinds a prefix each, or one
+runs the other's jobs. `Handle` with a string and `HandleKind` share the same
+names, and `Kinds()` and `LookupKind` don't know a name only `Handle` was
+given.
+
+Schedule a job by its kind and key. Scheduling the same pair again moves it;
+`CancelKind` withdraws it, `GetKind` reads it and `ListKind` pages through a
+kind's jobs.
+
+```go
+j.Schedule(ctx, CloseInvoice.Job(invoiceID, jobs.At(dueAt)))
+j.Schedule(ctx, ReconcileReminders.Job("all", jobs.Every(15*time.Minute)))
+j.CancelKind(ctx, CloseInvoice, invoiceID)
+page, next, err := j.ListKind(ctx, CloseInvoice, jobs.Filter{Phases: []jobs.Phase{jobs.Failed}})
+```
+
+Each refuses a `Kind` that was never set, or that `LookupKind` didn't find,
+with `ErrInvalid`. `Cancel`, `Get` and `List` take the name as text, for a name
+that isn't declared; there, an empty `Filter.Name` lists every job.
 
 To schedule a job in the same transaction as the change that caused it, use
 the store's `Enqueue` with your own transaction: the job exists if and only if
@@ -35,7 +61,7 @@ the change committed. A runner sees it at its next poll (`jobs.poll`).
 ```go
 tx, _ := pool.Begin(ctx)
 // … insert the invoice …
-pgx.Enqueue(ctx, tx, jobs.Job{Name: "invoice.close", Key: invoiceID, Schedule: jobs.At(dueAt)})
+pgx.Enqueue(ctx, tx, CloseInvoice.Job(invoiceID, jobs.At(dueAt)))
 tx.Commit(ctx)
 ```
 
@@ -89,21 +115,23 @@ stores, or the work started before the job existed), schedule a reconcile job
 that makes the two agree and is safe to repeat:
 
 ```go
+var SendReminder = jobs.Declare("reminders.send") // at package level
+
 // Every 15 minutes, make the reminders match the talks' states.
-j.Handle("reminders.reconcile", func(ctx context.Context, r jobs.Run) error {
+j.HandleKind(ReconcileReminders, func(ctx context.Context, r jobs.Run) error {
 	talks, err := talksNeedingReminder(ctx)
 	if err != nil {
 		return err
 	}
 	for _, t := range talks {
-		err := j.Schedule(ctx, jobs.Job{Name: "reminders.send", Key: t.ID, Schedule: jobs.At(t.RemindAt)})
+		err := j.Schedule(ctx, SendReminder.Job(t.ID, jobs.At(t.RemindAt)))
 		if err != nil && !errors.Is(err, jobs.ErrRunning) { // running now: it is already being sent
 			return err
 		}
 	}
 	return nil
 })
-j.Schedule(ctx, jobs.Job{Name: "reminders.reconcile", Key: "all", Schedule: jobs.Every(15 * time.Minute)})
+j.Schedule(ctx, ReconcileReminders.Job("all", jobs.Every(15*time.Minute)))
 ```
 
 ## Errors, retries and outcomes
@@ -123,11 +151,11 @@ secret in an error. Payloads never reach logs or events.
 clock := jobstest.NewClock(start)
 store := jobstest.NewStore(clock)
 j, _ := jobs.New(store, settings, jobs.WithClock(clock))
-j.Handle("invoice.close", closeInvoice)
-j.Schedule(ctx, job)
+j.HandleKind(CloseInvoice, closeInvoice)
+j.Schedule(ctx, CloseInvoice.Job(invoiceID, jobs.At(start.Add(time.Hour))))
 clock.Advance(24 * time.Hour)
 jobstest.RunDue(t, j)
-jobstest.AssertRan(t, j, "invoice.close", invoiceID)
+jobstest.AssertRan(t, j, CloseInvoice.Name(), invoiceID)
 ```
 
 A store of your own passes `storetest.Run`, the suite every store runs. A pgx

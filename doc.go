@@ -2,13 +2,20 @@
 // on a schedule, or later than the request that asked for it, at least once
 // and never twice at the same time.
 //
-// A task is a plain Go func registered by name with Handle. A job is the
-// stored record naming which tasks to run, when, and with what payload. A run
-// is one execution of a job's tasks; a phase is where a job is.
+// A task is a plain Go func registered for a kind of job with HandleKind. A
+// kind is a job name declared once with Declare, so code names it by a Go
+// value rather than a string. A job is the stored record naming which tasks to
+// run, when, and with what payload. A run is one execution of a job's tasks; a
+// phase is where a job is.
+//
+//	// At package level, once: a second Declare of a name panics.
+//	var RemindInvoice = jobs.Declare("invoice.remind")
+//
+// Then, where the app starts:
 //
 //	j, err := jobs.New(store, settings)
-//	j.Handle("invoice.remind", remind)
-//	err = j.Schedule(ctx, jobs.Job{Name: "invoice.remind", Key: "42", Schedule: jobs.At(due)})
+//	j.HandleKind(RemindInvoice, remind)
+//	err = j.Schedule(ctx, RemindInvoice.Job("42", jobs.At(due)))
 //	go j.Run(ctx)
 //
 // Delivery is at least once: a crash, a lost lease or an error runs a run
