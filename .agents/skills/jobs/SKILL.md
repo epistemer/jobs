@@ -7,7 +7,7 @@ description: How to use jobs (github.com/epistemer/jobs), neozp's background-job
 
 Written for **jobs v0.2.0**, with `pgx/v0.1.0` and `jobsschema/v0.1.0`: the
 locked interface plus amendments A1–A8 (A6: a cancel survives the death of the
-runner that held the job; A7 and A8, new in v0.2.0: declared kinds). Look at the version in
+runner that held the job; A7 and A8, new in v0.2.0: declared kinds, which v0.1.0 doesn't have). Look at the version in
 the app's go.mod; if it's newer, read the repo's CHANGELOG.md. The source is
 https://github.com/epistemer/jobs; docs/interface.md is the full contract
 (locked) and docs/guide.md the how-to. Load the `errors` and `i18n` skills
@@ -52,8 +52,8 @@ const keyAll = "all" // the key of a job that exists once
 ```
 
 - A `jobs.Kind` goes to `j.HandleKind`, `j.CancelKind`, `j.GetKind` and
-  `j.ListKind`, and `kind.Job(key, schedule)` makes its job. All refuse a
-  `Kind` that was never set: `HandleKind` panics, the others (and `Schedule`
+  `j.ListKind`, and `kind.Job(key, schedule)` makes its job. All refuse the
+  zero `Kind` (one never set, or `LookupKind`'s with `false`): `HandleKind` panics, the others (and `Schedule`
   of its job) are `ErrInvalid`.
 - `Declare` panics on a bad name or a second `Declare` of it, so never call it
   in a function or a test's body: `go test -count=2` would panic.
@@ -80,19 +80,25 @@ const keyAll = "all" // the key of a job that exists once
 // schema: var Jobs = jobsschema.Group(); var Serve = dsl.Command("Serve").Uses(Jobs, …)
 // Apply jobspgx.Schema (or the files of jobspgx.Migrations) with the app's migration tool first.
 store, err := jobspgx.New(pool) // jobs.ErrSchema if the schema is missing or older
+if err != nil {
+	return err
+}
 j, err := jobs.New(store, cfg,  // cfg: the generated *settings.Serve, which satisfies jobs.Config
 	jobs.WithRecorder(onJobEvent), // optional: every transition, synchronously; must not block
 	jobs.WithLogger(log),          // optional: else slog.Default()
 )
-j.HandleKind(InvoiceClose, closeInvoice)
+if err != nil {
+	return err
+}
+j.HandleKind(InvoiceClose, closeInvoice, mailReceipt) // one task or more, run in order
 j.HandleKind(RemindersReconcile, reconcileReminders)
 go func() { errc <- j.Run(ctx) }() // after ctx ends, waits up to jobs.shutdown_timeout for running tasks
 ```
 
 - Import the store as `jobspgx "github.com/epistemer/jobs/pgx"`: its package
   name is `pgx`, the same as `github.com/jackc/pgx/v5`.
-- **Register every kind before `Run` or `RunDue`**; `HandleKind` after either
-  panics, as does a duplicate name or a nil task. `Run` twice is
+- **Register every kind before `Run` or `RunDue`**; `HandleKind` or `Handle`
+  after either panics, as does a duplicate name or a nil task. `Run` twice is
   `ErrAlreadyRunning`.
 - `cfg` may be nil: every default of the settings table (`jobs.Default*`). A
   zero or negative setting at run time is its default.
@@ -114,8 +120,11 @@ go func() { errc <- j.Run(ctx) }() // after ctx ends, waits up to jobs.shutdown_
 ## Scheduling
 
 ```go
+// check each error: Schedule stores the job or says why not
 err := j.Schedule(ctx, InvoiceClose.Job(invoiceID, jobs.At(dueAt)))
+
 err = j.Schedule(ctx, RemindersReconcile.Job(keyAll, jobs.Every(15*time.Minute)))
+
 report := ReportSend.Job(reportID, jobs.At(at))
 report.Payload = payload         // opaque, at most jobs.MaxPayload (4 KiB): ErrPayloadTooLarge
 report.MaxAttempts = 3           // 0: jobs.max_attempts
@@ -146,7 +155,10 @@ err = j.Schedule(ctx, report)
 
 ```go
 func closeInvoice(ctx context.Context, r jobs.Run) error {
-	tx, _ := jobspgx.Tx(ctx) // the run's transaction; write through it, not the pool
+	tx, ok := jobspgx.Tx(ctx) // the run's transaction; write through it, not the pool
+	if !ok {
+		return jobs.Permanent(errNoTx) // not on the pgx store: jobstest's has none
+	}
 	if err := markClosed(ctx, tx, r.Key); err != nil {
 		return err // retried with backoff
 	}
@@ -182,13 +194,19 @@ func closeInvoice(ctx context.Context, r jobs.Run) error {
 
 ```go
 page, next, err := j.ListKind(ctx, InvoiceClose, jobs.Filter{Phases: []jobs.Phase{jobs.Failed}})
+if err != nil {
+	return err
+}
 for _, st := range page { /* st.Phase, st.Attempts, st.LastError, st.ScheduledAt, st.AvailableAt, st.Finished */ }
+// next is the Cursor of the page after, "" after the last
 ```
 
 ```templ
 { jobs.PhaseLabel(st.Phase).T(ctx) } // key jobs.phase.<name>, translatable
 ```
 
+- `ListKind` sets the name itself: leave `Filter.Name` empty, since another
+  kind's name in it is `ErrInvalid`.
 - `j.List(ctx, jobs.Filter{})` pages through every kind's jobs, for a page of
   all of them.
 - `Filter.Limit` 0 is 50, at most 500; pass `next` as `Cursor`, `""` after the
@@ -206,9 +224,9 @@ as the errors skill shows. Compare with `errors.Is(err, jobs.ErrX)`.
 
 | Error | When |
 |---|---|
-| `ErrNotFound` (404) | `GetKind`, `CancelKind` on a missing job |
+| `ErrNotFound` (404) | `GetKind`, `Get`, `CancelKind`, `Cancel` on a missing job |
 | `ErrRunning` (409) | `Schedule` of a running job |
-| `ErrInvalid`, `ErrPayloadTooLarge` (400) | an unset kind, a bad name, key, schedule, `Timeout`, `MaxAttempts`, payload |
+| `ErrInvalid`, `ErrPayloadTooLarge` (400) | the zero kind, `ListKind` with another kind's `Filter.Name`, a bad name, key, schedule, `Timeout`, `MaxAttempts`, payload |
 | `ErrAlreadyRunning` (409) | `Run` twice on one `Jobs` |
 | `ErrShutdownTimeout`, `ErrSchema` (503) | shutdown overran; `pgx.New` found no or an old schema |
 | `ErrLeaseLost`, `ErrCancelRequested` (409) | for store authors: a stale token, a cancel from elsewhere |
@@ -218,22 +236,28 @@ as the errors skill shows. Compare with `errors.Is(err, jobs.ErrX)`.
 ```go
 clock := jobstest.NewClock(start)
 var rec jobstest.Recorder // rec.Events() after the runs
-j, _ := jobs.New(jobstest.NewStore(clock), nil, jobs.WithRecorder(rec.Record)) // the store is the clock
-j.HandleKind(InvoiceClose, closeInvoice)
-j.Schedule(ctx, InvoiceClose.Job("inv-1", jobs.At(start.Add(24*time.Hour))))
+j, err := jobs.New(jobstest.NewStore(clock), nil, jobs.WithRecorder(rec.Record)) // the store is the clock
+if err != nil {
+	t.Fatal(err)
+}
+j.HandleKind(ReportSend, sendReport) // a task that needs no transaction
+if err := j.Schedule(ctx, ReportSend.Job("r-1", jobs.At(start.Add(24*time.Hour)))); err != nil {
+	t.Fatal(err)
+}
 clock.Advance(24 * time.Hour)
 jobstest.RunDue(t, j) // runs what is due, never sleeps; fails the test on error
-jobstest.AssertRan(t, j, InvoiceClose.Name(), "inv-1")
-jobstest.AssertFailed(t, j, ReportSend.Name(), "r-1", "declined")
-jobstest.AssertPhase(t, j, ReportSend.Name(), "r-2", jobs.Expired)
-jobstest.RunTwice(t, j, InvoiceClose.Name(), "inv-2", func() any { return provider.Charges() })
+jobstest.AssertRan(t, j, ReportSend.Name(), "r-1")
+// and for jobs scheduled the same way:
+jobstest.AssertFailed(t, j, ReportSend.Name(), "r-2", "declined")
+jobstest.AssertPhase(t, j, ReportSend.Name(), "r-3", jobs.Expired)
+jobstest.RunTwice(t, j, ReportSend.Name(), "r-4", func() any { return mailer.Sent() })
 ```
 
 - `RunTwice` runs a due job's tasks twice in one run, as after a crash, and
   fails if `effects` reads two different values. Both attempts share one
   scope, so `effects` sees what was done outside the store's transaction.
-- `jobstest.NewStore` has no transactions: test the rollback behaviour on
-  pgx. Build the store `jobspgx.New(pool, jobspgx.WithTestClock())`, call
+- `jobstest.NewStore` has no transactions: test a task that uses
+  `jobspgx.Tx`, and the rollback behaviour, on pgx. Build the store `jobspgx.New(pool, jobspgx.WithTestClock())`, call
   `store.Follow(clock)` (check its error), so `jobs_now()` moves with
   `clock.Advance`, and pass `jobs.WithClock(clock)` to `jobs.New`: the pgx
   store has no `Now`, so `Jobs` would otherwise stamp events and prune by

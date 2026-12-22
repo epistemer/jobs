@@ -18,6 +18,10 @@
   event's kind.
 - **Skill** updated for `v0.2.0` after its pull request (#12) merged: declared
   kinds in place of the app's own name type.
+  Neon read it and found gaps, now filled:
+  examples that dropped errors, a task that ignored a missing transaction
+  while the test example ran it on a store with none, and `ListKind`'s rule on
+  `Filter.Name`. Nothing but a cross-model look checks a skill's sentences.
 - **Next:** the merge, then `v0.2.0`.
 - **Waiting on you:** nothing.
 
