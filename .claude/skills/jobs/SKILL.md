@@ -120,17 +120,18 @@ go func() { errc <- j.Run(ctx) }() // after ctx ends, waits up to jobs.shutdown_
 ## Scheduling
 
 ```go
-// check each error: Schedule stores the job or says why not
-err := j.Schedule(ctx, InvoiceClose.Job(invoiceID, jobs.At(dueAt)))
-
-err = j.Schedule(ctx, RemindersReconcile.Job(keyAll, jobs.Every(15*time.Minute)))
-
+if err := j.Schedule(ctx, InvoiceClose.Job(invoiceID, jobs.At(dueAt))); err != nil {
+	return err
+}
+if err := j.Schedule(ctx, RemindersReconcile.Job(keyAll, jobs.Every(15*time.Minute))); err != nil {
+	return err
+}
 report := ReportSend.Job(reportID, jobs.At(at))
 report.Payload = payload         // opaque, at most jobs.MaxPayload (4 KiB): ErrPayloadTooLarge
 report.MaxAttempts = 3           // 0: jobs.max_attempts
 report.Timeout = 2 * time.Minute // the tasks' context ends at it; a retry unless made Permanent
 report.NotAfter = deadline       // an unstarted run past it is Expired, not Failed
-err = j.Schedule(ctx, report)
+return j.Schedule(ctx, report)
 ```
 
 - `At(t)` runs once; a time in the past runs at once. `Every(d)` needs
@@ -197,8 +198,10 @@ page, next, err := j.ListKind(ctx, InvoiceClose, jobs.Filter{Phases: []jobs.Phas
 if err != nil {
 	return err
 }
-for _, st := range page { /* st.Phase, st.Attempts, st.LastError, st.ScheduledAt, st.AvailableAt, st.Finished */ }
-// next is the Cursor of the page after, "" after the last
+for _, st := range page {
+	show(st) // st.Phase, st.Attempts, st.LastError, st.ScheduledAt, st.AvailableAt, st.Finished
+}
+link(next) // the Cursor of the page after, "" after the last
 ```
 
 ```templ
@@ -247,11 +250,15 @@ if err := j.Schedule(ctx, ReportSend.Job("r-1", jobs.At(start.Add(24*time.Hour))
 clock.Advance(24 * time.Hour)
 jobstest.RunDue(t, j) // runs what is due, never sleeps; fails the test on error
 jobstest.AssertRan(t, j, ReportSend.Name(), "r-1")
-// and for jobs scheduled the same way:
-jobstest.AssertFailed(t, j, ReportSend.Name(), "r-2", "declined")
-jobstest.AssertPhase(t, j, ReportSend.Name(), "r-3", jobs.Expired)
-jobstest.RunTwice(t, j, ReportSend.Name(), "r-4", func() any { return mailer.Sent() })
 ```
+
+The other checks, each on a job of its own:
+
+| Call | On |
+|---|---|
+| `jobstest.AssertFailed(t, j, name, key, "declined")` | a run that failed for good, its error holding that text |
+| `jobstest.AssertPhase(t, j, name, key, jobs.Expired)` | any phase; `Expired` needs a job with a `NotAfter` that passed before it ran |
+| `jobstest.RunTwice(t, j, name, key, func() any { return mailer.Sent() })` | a job that is due and hasn't run: call it in place of `RunDue` |
 
 - `RunTwice` runs a due job's tasks twice in one run, as after a crash, and
   fails if `effects` reads two different values. Both attempts share one
