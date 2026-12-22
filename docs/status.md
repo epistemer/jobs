@@ -12,7 +12,11 @@
 - **Not taken:** a check at start that every declared kind has a handler
   (`UnhandledKinds`, the review's second finding). It would be new API rather
   than a fix, and a process may well declare kinds another one handles.
-- **Next:** a Gemini look at these fixes, which are Claude's, then `v0.2.0`.
+- **Second look** by Neon at these fixes, the same day: no new defects. A8 now
+  says why there is no handler check, and two tests it missed are added: the
+  zero `Kind` is refused before the store is asked, and a recorder finds an
+  event's kind.
+- **Next:** the merge, then `v0.2.0`.
 - **Waiting on you:** nothing.
 
 ### Postmortem: an unset kind listed every job

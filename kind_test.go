@@ -252,6 +252,55 @@ func TestZeroKindIsRefusedEverywhere(t *testing.T) {
 	}
 }
 
+// noStore has no methods: a call that reaches it panics.
+type noStore struct{ jobs.Store }
+
+func TestKindIsCheckedBeforeTheStore(t *testing.T) {
+	ctx := context.Background()
+	j, err := jobs.New(noStore{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.CancelKind(ctx, jobs.Kind{}, "1"); !errors.Is(err, jobs.ErrInvalid) {
+		t.Errorf("CancelKind: %v", err)
+	}
+	if _, err := j.GetKind(ctx, jobs.Kind{}, "1"); !errors.Is(err, jobs.ErrInvalid) {
+		t.Errorf("GetKind: %v", err)
+	}
+	if _, _, err := j.ListKind(ctx, jobs.Kind{}, jobs.Filter{}); !errors.Is(err, jobs.ErrInvalid) {
+		t.Errorf("ListKind: %v", err)
+	}
+	if _, _, err := j.ListKind(ctx, kindRemind, jobs.Filter{Name: kindClose.Name()}); !errors.Is(err, jobs.ErrInvalid) {
+		t.Errorf("ListKind with another kind's name: %v", err)
+	}
+}
+
+// A Recorder finds the kind of the job an Event is about.
+func TestRecorderLooksUpTheKind(t *testing.T) {
+	ctx := context.Background()
+	clock := jobstest.NewClock(time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC))
+	var phases []jobs.Phase
+	j, err := jobs.New(jobstest.NewStore(clock), nil, jobs.WithRecorder(func(ev jobs.Event) {
+		if k, ok := jobs.LookupKind(ev.Name); !ok || k != kindRemind {
+			t.Errorf("the kind of a %v event = %v, %v", ev.Phase, k, ok)
+		}
+		phases = append(phases, ev.Phase)
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.HandleKind(kindRemind, func(context.Context, jobs.Run) error { return nil })
+	if err := j.Schedule(ctx, kindRemind.Job("1", jobs.At(clock.Now()))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := j.RunDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(phases, jobs.Queued) || !slices.Contains(phases, jobs.Done) {
+		t.Errorf("events %v", phases)
+	}
+}
+
 var declared int
 
 // Kinds are looked up while others are declared, and of two Declares of one

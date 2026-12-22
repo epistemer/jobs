@@ -626,4 +626,7 @@ Each clarifies or adds; none changes what an app already writes against v0.1.
   Each is `ErrInvalid` for the zero `Kind`, before the store is asked;
   `ListKind` also for an `f.Name` that is another kind's. `HandleKind` still
   panics on it, since that is a mistake found at start. `Cancel`, `Get`, `List`
-  and `Filter` are unchanged.
+  and `Filter` are unchanged. Not added: a check that every declared kind has a
+  handler. `Kinds()` is the process's, and a process may schedule a kind that
+  another one handles (§4: a name with no task is allowed), so only the app
+  knows which kinds a runner must handle.
