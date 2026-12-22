@@ -3,7 +3,7 @@
 Each module is tagged on its own: `vX.Y.Z` for `github.com/epistemer/jobs`,
 `pgx/vX.Y.Z` and `jobsschema/vX.Y.Z` for the nested modules.
 
-## Unreleased — v0.2.0
+## v0.2.0 — 2026-12-22
 
 ### jobs
 
