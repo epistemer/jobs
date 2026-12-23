@@ -64,7 +64,7 @@ func TestDeclarePanics(t *testing.T) {
 		{"bad name", `jobs: Declare("bad name"): byte ' ' at 3 is not one of [a-zA-Z0-9._:-]`},
 		{"a/b", `jobs: Declare("a/b"): byte '/' at 1 is not one of [a-zA-Z0-9._:-]`}, // '/' parts an IdempotencyKey
 		{"a\nb", `jobs: Declare("a\nb"): byte '\n' at 1 is not one of [a-zA-Z0-9._:-]`},
-		{"caf\u00e9", `jobs: Declare("café"): byte 'Ã' at 3 is not one of [a-zA-Z0-9._:-]`},
+		{"caf\u00e9", "jobs: Declare(\"caf\u00e9\"): byte '\u00c3' at 3 is not one of [a-zA-Z0-9._:-]"},
 		{strings.Repeat("k", 65), `jobs: Declare("` + strings.Repeat("k", 65) + `"): 65 bytes, want 1 to 64`},
 	} {
 		func() {
