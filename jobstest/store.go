@@ -32,6 +32,7 @@ type rec struct {
 	token       string
 	finished    time.Time
 	cancelReq   bool
+	ended       jobs.OutcomeKind // a Held outcome's kind (A9)
 }
 
 func id(name, key string) string { return name + "\x00" + key }
@@ -140,12 +141,14 @@ func (s *memStore) Claim(_ context.Context, names []string, lease time.Duration)
 		return jobs.Claim{}, false, nil
 	}
 	best.phase = jobs.Running
-	best.attempts++
+	if best.ended == 0 {
+		best.attempts++
+	}
 	best.token = jobs.NewRunID()
 	best.wake = now.Add(lease)
 	j := best.job
 	j.Payload = slices.Clone(j.Payload)
-	return jobs.Claim{
+	c := jobs.Claim{
 		Run: jobs.Run{
 			Job:            j,
 			ID:             best.runID,
@@ -157,7 +160,11 @@ func (s *memStore) Claim(_ context.Context, names []string, lease time.Duration)
 		LeaseEnd:        best.wake,
 		Timeout:         j.Timeout,
 		CancelRequested: best.cancelReq,
-	}, true, nil
+	}
+	if best.ended != 0 {
+		c.Ended, c.LastError = best.ended, best.lastError
+	}
+	return c, true, nil
 }
 
 func (s *memStore) byToken(token string) *rec {
@@ -202,6 +209,19 @@ func (s *memStore) Finish(_ context.Context, token string, o jobs.Outcome) error
 	if r.cancelReq {
 		kind = jobs.OutcomeCancelled
 	}
+	if o.Held && (kind == jobs.OutcomeFailed || kind == jobs.OutcomeExpired) {
+		r.phase, r.wake, r.token, r.ended = jobs.Queued, now.Add(max(o.After, 0)), "", kind
+		if o.Err != "" {
+			r.lastError = o.Err
+		}
+		if kind == jobs.OutcomeExpired {
+			r.attempts = 0
+		}
+		return nil
+	}
+	if kind != jobs.OutcomeRetry && kind != jobs.OutcomeRequeue {
+		r.ended = 0
+	}
 	end := func(p jobs.Phase) {
 		r.phase, r.wake, r.token, r.finished, r.cancelReq = p, time.Time{}, "", now, false
 	}
@@ -233,7 +253,9 @@ func (s *memStore) Finish(_ context.Context, token string, o jobs.Outcome) error
 		end(jobs.Cancelled)
 	case jobs.OutcomeRequeue:
 		r.phase, r.wake, r.token = jobs.Queued, now, ""
-		r.attempts = max(r.attempts-1, 0)
+		if r.ended == 0 {
+			r.attempts = max(r.attempts-1, 0)
+		}
 	case jobs.OutcomeExpired:
 		end(jobs.Expired)
 	default:
@@ -309,9 +331,19 @@ type memScope struct {
 
 func (m memScope) Context(ctx context.Context) context.Context { return ctx }
 func (m memScope) Commit(ctx context.Context, o jobs.Outcome) error {
+	m.s.mu.Lock()
+	r := m.s.byToken(m.token)
+	cancelled := r != nil && r.cancelReq && (o.Kind == jobs.OutcomeFailed || o.Kind == jobs.OutcomeExpired)
+	m.s.mu.Unlock()
+	if cancelled {
+		return jobs.ErrCancelRequested
+	}
 	return m.s.Finish(ctx, m.token, o)
 }
 func (m memScope) Rollback(ctx context.Context, o jobs.Outcome) error {
+	if o.Kind == 0 {
+		return nil // nothing to discard, and the run stays claimed
+	}
 	return m.s.Finish(ctx, m.token, o)
 }
 func (m memScope) Transactional() bool { return false }

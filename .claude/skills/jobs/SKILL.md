@@ -1,19 +1,20 @@
 ---
 name: jobs
-description: How to use jobs (github.com/epistemer/jobs), neozp's background-job package, which runs work later than the request that asked for it or on a schedule, at least once, one process claiming each job under a lease, with commits fenced by it. Use it when wiring a runner into an app (jobs.New, Config, the jobsschema cfgx group, HandleKind, Handle, Run, RunDue, WithRecorder, WithLogger), declaring job kinds once and registering tasks (Declare, Kind, Kinds, LookupKind), scheduling, moving or cancelling jobs (Kind.Job, Job, At, Every with Timed and Starting, Schedule, CancelKind, GetKind, ListKind, Cancel, Get, List, Filter, State, Phase, PhaseLabel), writing tasks that may run twice (Run.IdempotencyKey, the shared transaction pgx.Tx, Timeout, NotAfter), failing or retrying (Permanent, RetryAfter, MaxAttempts, the errors.jobs.* errors), enqueuing a job in the app's own PostgreSQL transaction (jobs/pgx: New, Schema, Migrations, Enqueue, Tx), building an activity page from List and the Recorder's Events, testing with jobstest (NewClock, NewStore, RunDue, AssertRan, AssertFailed, AssertPhase, RunTwice, Recorder) and pgx.WithTestClock/Follow, or writing a store of one's own against storetest.Run.
+description: How to use jobs (github.com/epistemer/jobs), neozp's background-job package, which runs work later than the request that asked for it or on a schedule, at least once, one process claiming each job under a lease, with commits fenced by it. Use it when wiring a runner into an app (jobs.New, Config, the jobsschema cfgx group, HandleKind, Handle, Run, RunDue, WithRecorder, WithLogger), declaring job kinds once and registering tasks (Declare, Kind, Kinds, LookupKind), scheduling, moving or cancelling jobs (Kind.Job, Job, At, Every with Timed and Starting, Schedule, CancelKind, GetKind, ListKind, Cancel, Get, List, Filter, State, Phase, PhaseLabel), writing tasks that may run twice (Run.IdempotencyKey, the shared transaction pgx.Tx, Timeout, NotAfter), failing or retrying (Permanent, RetryAfter, MaxAttempts, the errors.jobs.* errors), saying what a final failure does to the app's own record (WhenFailed), enqueuing a job in the app's own PostgreSQL transaction (jobs/pgx: New, Schema, Migrations, Enqueue, Tx), building an activity page from List and the Recorder's Events, testing with jobstest (NewClock, NewStore, RunDue, AssertRan, AssertFailed, AssertPhase, RunTwice, Recorder) and pgx.WithTestClock/Follow, or writing a store of one's own against storetest.Run.
 ---
 
 # Using jobs
 
-Written for **jobs v0.2.0**, with `pgx/v0.1.0` and `jobsschema/v0.1.0`: the
-locked interface plus amendments A1–A8 (A6: a cancel survives the death of the
-runner that held the job; A7 and A8, new in v0.2.0: declared kinds, which v0.1.0 doesn't have). Look at the version in
+Written for **jobs v0.3.0**, with `pgx/v0.2.0` and `jobsschema/v0.1.0`: the
+locked interface plus amendments A1–A9 (A6: a cancel survives the death of the
+runner that held the job; A7 and A8, new in v0.2.0: declared kinds; A9, new in
+v0.3.0: `WhenFailed`). Look at the version in
 the app's go.mod; if it's newer, read the repo's CHANGELOG.md. The source is
 https://github.com/epistemer/jobs; docs/interface.md is the full contract
 (locked) and docs/guide.md the how-to. Load the `errors` and `i18n` skills
 too, and `cfgx` for `jobsschema`.
 
-Release tags this skill is written for: `v0.1.0`, `v0.2.0`, `jobsschema/v0.1.0`, `pgx/v0.1.0`.
+Release tags this skill is written for: `v0.1.0`, `v0.2.0`, `v0.3.0`, `jobsschema/v0.1.0`, `pgx/v0.1.0`, `pgx/v0.2.0`.
 
 ## The model
 
@@ -191,6 +192,41 @@ func closeInvoice(ctx context.Context, r jobs.Run) error {
 - Keep a job's effect where every replica sees it (the database), not in one
   process's memory or local file.
 
+## When a run fails for good
+
+A record the job works on ("being sent") must learn that the job gave up. Say it
+once per kind, after its `HandleKind`:
+
+```go
+j.HandleKind(ReportSend, sendReport) // sets the report to "sent"
+j.WhenFailed(ReportSend, func(ctx context.Context, r jobs.Run, s jobs.State) error {
+	tx, ok := jobspgx.Tx(ctx) // the transaction that also writes the job's end
+	if !ok {
+		return errNoTx
+	}
+	return markNotSent(ctx, tx, r.Key, s.LastError)
+})
+```
+
+- Called when the last attempt failed, on `Permanent`, when the last attempt never
+  came back, and when `NotAfter` passed before the start: `s.Phase` is
+  `jobs.Failed` or `jobs.Expired`, `s.LastError` why (empty for `Expired`). Not for
+  an attempt that is tried again, and **not for a cancelled job**: change the
+  record where you call `CancelKind`.
+- On pgx the func's writes and the job's end are one commit, both or neither. The
+  attempt's own writes are rolled back before.
+- If the func fails or panics, the job stays `Queued` with its `LastError`, and
+  after `jobs.retry.max_backoff` only the func is called again, never the tasks.
+  Return its errors; don't log and return nil, or the record is never changed.
+- To send something from it, schedule another job with its `ctx`: that joins the
+  transaction. It can't schedule its own job (`ErrRunning`).
+- An `Every` job's is called for each run that fails for good.
+- It panics at start for a kind not yet given to `HandleKind`, twice for a kind,
+  or after `Run` or `RunDue` began. It needs `pgx/v0.2.0`: on `pgx/v0.1.0` a func
+  that fails isn't tried again.
+- Don't use the `Recorder` for this: it runs outside every transaction, and a stop
+  between the two leaves the record wrong for good.
+
 ## Showing jobs
 
 ```go
@@ -292,7 +328,7 @@ The other checks, each on a job of its own:
   setting.
 - `pgx.Enqueue`d jobs wait for the next poll (up to `jobs.poll`); there is no
   `LISTEN/NOTIFY` yet.
-- Not in v0.2.0: cron and time zones, the bbolt store, pause and resume,
+- Not in v0.3.0: cron and time zones, the bbolt store, pause and resume,
   overlap strategies, per-task timeouts, a ready-made admin page (build it
   from `List` and the `Recorder`).
 - Known and left for later (docs/status.md): a cancel landing while a fast

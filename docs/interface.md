@@ -630,3 +630,40 @@ Each clarifies or adds; none changes what an app already writes against v0.1.
   handler. `Kinds()` is the process's, and a process may schedule a kind that
   another one handles (§4: a name with no task is allowed), so only the app
   knows which kinds a runner must handle.
+- **A9 (2026-12-26, locked by epistemer): what a failure means to the app's
+  record, additive.** When a run failed for good only the `Recorder` heard of it,
+  outside any transaction, so a stop at that moment left the app's own record
+  saying "being sent" for ever. A kind can now say it once:
+
+  ```go
+  // WhenFailed is called when a run of k's fails for good or expires, in the
+  // transaction that writes that outcome (pgx.Tx(ctx)): both are kept, or neither.
+  func (j *Jobs) WhenFailed(k Kind, f func(ctx context.Context, r Run, s State) error)
+  ```
+
+  *When.* The last attempt failed or was `Permanent`; the attempts were found
+  spent at the claim; `NotAfter` passed before the start. `s.Phase` is `Failed` or
+  `Expired` and `s.LastError` the run's error. Not for an attempt that is tried
+  again, and not for a cancelled job, whose record is written by whoever cancels
+  it. For an `Every` job, each run that fails for good.
+  *How.* The attempt's scope is discarded first, since it may hold locks on the
+  record `f` writes. Then one new scope carries `f` and the outcome.
+  *If f fails* (an error or a panic, or the commit), the run is over but its end
+  isn't written: the job is `Queued` with its `LastError` and its attempts, for
+  `jobs.retry.max_backoff`. Then `f` is called again, and the tasks are not. So
+  `f` may be called more than once, and on a store with no transactions also when
+  only writing the outcome failed. It is tried until it succeeds, the job is
+  cancelled or moved, or a release no longer has an `f` for the kind.
+  *Limits.* `f` has `jobs.shutdown_timeout`. It can't `Schedule` its own job, which
+  is still running. `WhenFailed` panics on the zero `Kind`, a nil `f`, a second
+  call for a kind, a kind `HandleKind` wasn't given yet, and after `Run` or
+  `RunDue` began.
+
+  For store authors, all additive: `Scope.Commit` also takes a `Failed` or
+  `Expired` outcome, and is `ErrCancelRequested` with nothing kept if a cancel was
+  requested; `Scope.Rollback` with a zero `Outcome` only discards, and the run
+  stays claimed; `Outcome.Held` keeps such a run for its end alone, and the next
+  claim reports it as `Claim.Ended` with `Claim.LastError` and counts no attempt.
+  `storetest` has a case for each. `jobs/pgx` needs no change of its schema. On
+  `pgx/v0.1.0` a first call of `f` is one commit too, but a run whose `f` failed is
+  written as `Failed` at once and `f` isn't tried again: use `pgx/v0.2.0`.
