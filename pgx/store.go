@@ -315,15 +315,17 @@ func (s *Store) Claim(ctx context.Context, names []string, lease time.Duration) 
 			at             time.Time
 			every, timeout int64
 			notAfter       *time.Time
+			lastError      string
 			r              jobs.Run
 		)
-		err = tx.QueryRow(ctx, `UPDATE jobs SET phase = 'running', attempts = attempts + 1, token = gen_random_uuid(),
+		// A held run (max_attempts below 0) is over: its claim isn't an attempt.
+		err = tx.QueryRow(ctx, `UPDATE jobs SET phase = 'running', attempts = attempts + (max_attempts >= 0)::int, token = gen_random_uuid(),
 				wake_at = jobs_now() + make_interval(secs => $3)
 			WHERE name = $1 AND key = $2
 			RETURNING sched_kind, sched_at, every_ns, timing, payload, max_attempts, timeout_ns, not_after,
-				scheduled_at, attempts, run_id, token::text, wake_at, cancel_requested`, name, key, lease.Seconds()).
+				scheduled_at, attempts, run_id, token::text, wake_at, cancel_requested, last_error`, name, key, lease.Seconds()).
 			Scan(&kind, &at, &every, &timing, &r.Payload, &r.MaxAttempts, &timeout, &notAfter,
-				&r.ScheduledAt, &r.Attempt, &r.ID, &c.Token, &c.LeaseEnd, &c.CancelRequested)
+				&r.ScheduledAt, &r.Attempt, &r.ID, &c.Token, &c.LeaseEnd, &c.CancelRequested, &lastError)
 		if err != nil {
 			return err
 		}
@@ -336,6 +338,13 @@ func (s *Store) Claim(ctx context.Context, names []string, lease time.Duration) 
 			r.NotAfter = *notAfter
 		}
 		r.IdempotencyKey = jobs.IdempotencyKey(name, key, r.ID)
+		if r.MaxAttempts < 0 {
+			r.MaxAttempts = -r.MaxAttempts - 1
+			c.Ended, c.LastError = jobs.OutcomeFailed, lastError
+			if r.Attempt == 0 {
+				c.Ended = jobs.OutcomeExpired
+			}
+		}
 		c.Run, c.Timeout, found = r, r.Timeout, true
 		return nil
 	})
@@ -384,6 +393,11 @@ func (s *Store) Renew(ctx context.Context, token string, lease time.Duration) er
 }
 
 // outcome writes o for the run holding token, in q (a transaction).
+//
+// A held outcome (amendment A9) needs no column of its own, so a database with
+// schema 1 stays as it is: max_attempts n becomes -(n+1) while the run is over
+// and its end is still to be written, and attempts is 0 when that end is Expired,
+// whose tasks never ran.
 func outcome(ctx context.Context, q querier, token string, o jobs.Outcome) error {
 	if !validToken(token) {
 		return jobs.ErrLeaseLost
@@ -400,12 +414,19 @@ func outcome(ctx context.Context, q querier, token string, o jobs.Outcome) error
 	if cancel {
 		kind = jobs.OutcomeCancelled
 	}
-	const end = `wake_at = NULL, token = NULL, cancel_requested = false, finished_at = jobs_now()`
-	const next = `phase = 'queued', scheduled_at = $2, wake_at = $2, attempts = 0, run_id = $3, token = NULL,
+	const plain = `max_attempts = CASE WHEN max_attempts < 0 THEN -max_attempts - 1 ELSE max_attempts END, `
+	const end = plain + `wake_at = NULL, token = NULL, cancel_requested = false, finished_at = jobs_now()`
+	const next = plain + `phase = 'queued', scheduled_at = $2, wake_at = $2, attempts = 0, run_id = $3, token = NULL,
 		last_error = $4, cancel_requested = false, finished_at = NULL`
 	var sql string
 	args := []any{token}
 	switch {
+	case o.Held && (kind == jobs.OutcomeFailed || kind == jobs.OutcomeExpired):
+		sql = `phase = 'queued', wake_at = jobs_now() + make_interval(secs => $2), token = NULL,
+			last_error = CASE WHEN $3 = '' THEN last_error ELSE $3 END,
+			max_attempts = CASE WHEN max_attempts < 0 THEN max_attempts ELSE -max_attempts - 1 END,
+			attempts = CASE WHEN $4 THEN 0 ELSE attempts END`
+		args = append(args, max(o.After, 0).Seconds(), o.Err, kind == jobs.OutcomeExpired)
 	case kind == jobs.OutcomeDone && !o.Next.IsZero():
 		sql, args = next, append(args, o.Next, jobs.NewRunID(), "")
 	case kind == jobs.OutcomeDone:
@@ -420,7 +441,8 @@ func outcome(ctx context.Context, q querier, token string, o jobs.Outcome) error
 	case kind == jobs.OutcomeCancelled:
 		sql, args = `phase = 'cancelled', last_error = CASE WHEN $2 = '' THEN last_error ELSE $2 END, `+end, append(args, o.Err)
 	case kind == jobs.OutcomeRequeue:
-		sql = `phase = 'queued', wake_at = jobs_now(), token = NULL, attempts = greatest(attempts - 1, 0)`
+		sql = `phase = 'queued', wake_at = jobs_now(), token = NULL,
+			attempts = CASE WHEN max_attempts < 0 THEN attempts ELSE greatest(attempts - 1, 0) END`
 	case kind == jobs.OutcomeExpired:
 		sql = `phase = 'expired', ` + end
 	default:
@@ -494,24 +516,57 @@ func (sc *scope) Context(ctx context.Context) context.Context {
 }
 
 // Commit writes the outcome in the run's transaction and commits both; on a
-// stale token the transaction rolls back and Commit is jobs.ErrLeaseLost.
+// stale token the transaction rolls back and Commit is jobs.ErrLeaseLost. A
+// Failed or Expired outcome of a run somebody cancelled meanwhile rolls back too,
+// as jobs.ErrCancelRequested: a WhenFailed func's writes never go with a
+// Cancelled job.
 func (sc *scope) Commit(ctx context.Context, o jobs.Outcome) error {
 	if sc.done {
 		return jobs.ErrLeaseLost
 	}
 	sc.done = true
-	if err := outcome(ctx, sc.tx, sc.token, o); err != nil {
+	var err error
+	if o.Kind == jobs.OutcomeFailed || o.Kind == jobs.OutcomeExpired {
+		err = notCancelled(ctx, sc.tx, sc.token)
+	}
+	if err == nil {
+		err = outcome(ctx, sc.tx, sc.token, o)
+	}
+	if err != nil {
 		_ = sc.tx.Rollback(context.WithoutCancel(ctx))
 		return err
 	}
 	return sc.tx.Commit(ctx)
 }
 
-// Rollback discards the tasks' effects and writes the outcome on its own.
+// notCancelled locks the run's row and is jobs.ErrCancelRequested when somebody
+// asked for its cancellation.
+func notCancelled(ctx context.Context, tx pgx5.Tx, token string) error {
+	if !validToken(token) {
+		return jobs.ErrLeaseLost
+	}
+	var cancel bool
+	err := tx.QueryRow(ctx, `SELECT cancel_requested FROM jobs WHERE token = $1::uuid AND phase = 'running' FOR UPDATE`, token).Scan(&cancel)
+	switch {
+	case errors.Is(err, pgx5.ErrNoRows):
+		return jobs.ErrLeaseLost
+	case err != nil:
+		return err
+	case cancel:
+		return jobs.ErrCancelRequested
+	}
+	return nil
+}
+
+// Rollback discards the tasks' effects and writes the outcome on its own; a zero
+// one isn't written, and the run stays claimed.
 func (sc *scope) Rollback(ctx context.Context, o jobs.Outcome) error {
 	if !sc.done {
 		sc.done = true
 		_ = sc.tx.Rollback(context.WithoutCancel(ctx))
+	}
+	if o.Kind == 0 {
+		return nil
 	}
 	return sc.s.Finish(ctx, sc.token, o)
 }

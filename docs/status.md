@@ -18,8 +18,9 @@
 - **Checked:** each rule was taken out once, and a test failed each time. The new
   runner was also run on `pgx/v0.1.0`: the func and the job's end are one commit
   there too, but a func that fails isn't tried again.
-- **Next:** the review by the other model family, the merge, then `v0.3.0` and
-  `pgx/v0.2.0`.
+- **Next:** the review by the other model family, the merge, then the tag `v0.3.0`.
+  `pgx/go.mod` requires this branch's commit of jobs until that tag is there: a
+  small pull request then moves it to `v0.3.0`, and `pgx/v0.2.0` is tagged on that.
 - **Waiting on you:** nothing.
 
 ## 2026-12-22: the review of declared kinds (A8)
