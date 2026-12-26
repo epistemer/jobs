@@ -21,6 +21,7 @@ type Jobs struct {
 	mu     sync.Mutex
 	tasks  map[string][]Task
 	names  []string
+	failed map[string]whenFailed
 	active map[string]context.CancelCauseFunc // name\x00key of the runs in this process
 
 	frozen  atomic.Bool // Handle is refused once Run or RunDue began
@@ -62,6 +63,7 @@ func New(s Store, cfg Config, opts ...Option) (*Jobs, error) {
 		log:    o.logger,
 		rec:    o.recorder,
 		tasks:  map[string][]Task{},
+		failed: map[string]whenFailed{},
 		active: map[string]context.CancelCauseFunc{},
 		wake:   make(chan struct{}, 1),
 	}, nil

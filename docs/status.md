@@ -1,5 +1,28 @@
 # Status
 
+## 2026-12-26: what a failure means to the app's record (A9)
+
+- **Asked by you:** operations outside the database "specify what to do in a
+  case of failure". You locked the design the same day (models'
+  [saga.md](https://github.com/epistemer/models/pull/40), section 2).
+- **Landed** (pull request, not merged): `Jobs.WhenFailed`, additive, in the
+  runner, both stores and the store suite.
+- **Decided for you (defaults):**
+  - A func that fails is tried again without the tasks: a `Permanent` run stays
+    stopped, and a job past its `NotAfter` never runs late.
+  - No new column in `jobs/pgx`, so an app has no migration to apply: a negative
+    `max_attempts` marks a run that is over and waits for its end.
+  - `WhenFailed` before `HandleKind` panics: a kind this process doesn't run would
+    never call it.
+  - Not called for a cancelled job, since the app itself cancels it.
+- **Checked:** each rule was taken out once, and a test failed each time. The new
+  runner was also run on `pgx/v0.1.0`: the func and the job's end are one commit
+  there too, but a func that fails isn't tried again.
+- **Next:** the review by the other model family, the merge, then the tag `v0.3.0`.
+  `pgx/go.mod` requires this branch's commit of jobs until that tag is there: a
+  small pull request then moves it to `v0.3.0`, and `pgx/v0.2.0` is tagged on that.
+- **Waiting on you:** nothing.
+
 ## 2026-12-22: the review of declared kinds (A8)
 
 - **Reviewed** by Gemini Neon (High), the cross-model review A7 waited for.
