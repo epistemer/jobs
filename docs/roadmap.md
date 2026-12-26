@@ -5,7 +5,7 @@ Third of the three new packages (neozp decision D5). Its brief waited until Conf
 ## What the brief will start from
 
 - Confab, which today runs `auth.Sweep` in a bare goroutine. Its iteration 4 (neozp roadmap I4) adds a real job: a call for papers that closes at a date.
-- zp's scheduler, read as a record of needs: cron and ISO 8601 schedules, executions stored in the database, overlap strategies, recovery of missed runs, a reaper for stale tasks, worker pools, and idempotency keys for side effects that must not run twice.
+- What a full scheduler offers, read as a record of needs: cron and ISO 8601 schedules, executions stored in the database, overlap strategies, recovery of missed runs, a reaper for stale tasks, worker pools, and idempotency keys for side effects that must not run twice.
 
 ## M0: the brief
 
