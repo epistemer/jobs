@@ -5,7 +5,7 @@
 > **epistemer** were made by epistemer. Decisions marked **(Claude)** were
 > settled while writing this brief and can be overturned before the
 > interface is locked. Open questions (§10) each have a default, which an
-> unanswered one takes. zp appears only as counts and shapes.
+> unanswered one takes.
 >
 > This brief starts from Confab's iteration 4
 > ([example#17](https://github.com/epistemer/example/pull/17)), which wrote
@@ -41,8 +41,8 @@ This is neozp's eleventh package. The module path is
 3. Write the design records from this brief: ADR 0001 from §§1–3,
    `docs/interface.md` from §§4–8 for epistemer to lock after the spikes
    (§11), and keep [roadmap.md](roadmap.md) current.
-4. zp is private and read-only. Keep its business and its providers' names
-   out of this repository. The examples use Confab or a toy shop.
+4. This repository is public: examples and tests use Confab or a toy shop,
+   never a private app's names or details.
 
 ## 0.1 Vocabulary
 
@@ -67,7 +67,7 @@ draft ("terminal" confused its first reader):
   queued or running job is never deleted, and an `Every` job's record stays
   while it is scheduled.
 
-## 1. What Confab and zp teach
+## 1. What Confab and other schedulers teach
 
 ### 1.1 Confab, by hand
 
@@ -123,15 +123,14 @@ state and last error; no per-job timeout beyond the lease.
   last error) wanted a page. The package should expose them as data and a
   `Recorder`, as messages does.
 
-### 1.3 zp, as a record of needs
+### 1.3 What a full scheduler offers
 
-zp's scheduler (about 4,000 lines, 1,000 of them tests) does far more:
+A general-purpose scheduler does far more:
 
 - cron and ISO 8601 schedules, a time zone per job, a bounded window in
   which a schedule is active;
-- every run stored in the database as an execution (pending, running,
-  success, partially failed, totally failed, timed out, missed), unique on
-  (job, scheduled time), so two processes can't create the same run;
+- every run stored in the database with its outcome, unique on (job,
+  scheduled time), so two processes can't create the same run;
 - jobs of several tasks, with a failure strategy and per-task timeouts;
 - an overlap strategy when the previous run is still going (skip, queue,
   run concurrently);
@@ -140,11 +139,11 @@ zp's scheduler (about 4,000 lines, 1,000 of them tests) does far more:
 - a worker pool to bound concurrency, and a reaper that marks tasks running
   too long as stale;
 - pause, resume and update of a job at run time, from an admin page;
-- an idempotency key per task attempt, because some tasks move money.
+- an idempotency key, because some side effects must not happen twice.
 
-Confab needs none of the scheduling features zp has beyond "run at a date",
-and every one of zp's guarantees is something Confab's handlers would lean on
-sooner or later. The brief's job is to say which belong in v0.1 (§§3, 9).
+Confab needs none of these scheduling features beyond "run at a date", and
+every one of the guarantees is something its handlers would lean on sooner or
+later. The brief's job is to say which belong in v0.1 (§§3, 9).
 
 ## 2. The idea
 
@@ -197,7 +196,7 @@ schema fragment, as messages' is.
 | D10 | Every user-visible text (an admin page's states, error messages) is an i18n key; the package publishes its labels as `labels/v1` data and never imports i18n for them | epistemer (standing) |
 | D11 | The test clock and `RunDue` are part of the public API (`jobstest`) | (Claude), from Confab |
 | D12 | A runner claims only the names it has handlers for | (Claude), from Confab |
-| D13 | Moving zp onto it is out of scope | epistemer (D-2026-11-16) |
+| D13 | Moving an existing app onto it is out of scope | epistemer (D-2026-11-16) |
 | D14 | Every claim carries a token, and `Finish` and the lease's renewal are refused with `ErrLeaseLost` for a stale one; the runner renews the lease itself while a handler runs | (Claude), review 0001 |
 | D15 | A run has a persistent id, made when the run is created and kept across retries and lease takeovers; the idempotency key is built on it | (Claude), review 0001 |
 | D16 | **jobs is the engine.** messages' queued mail runs as jobs of the name `messages.deliver` (payload: the message id; the content stays in messages' own bbolt; a reconcile job heals a crash between the two stores); messages v0.5 depends on jobs. Secret kinds never touch disk, so they stay in messages' memory loop and are not jobs. No other neozp package imports jobs | epistemer (2026-12-02) |
@@ -482,7 +481,7 @@ Cron and ISO 8601 schedules, time zones, bounded windows; overlap strategies;
 per-task failure strategies and timeouts (a run's tasks are all-or-nothing in
 v0.1); missed-run recovery per job; pause and resume; `jobs/bolt` (v0.2);
 `LISTEN/NOTIFY` wake-ups; results and payload history; a job admin page (an app
-builds it); distributed rate limits. zp has all of these, and each can be
+builds it); distributed rate limits. Each of these can be
 added behind `Schedule`, `Store` and `Option` without changing a handler.
 
 What v0.2's cron must say, so the persisted `Schedule` leaves room for it: it
@@ -503,7 +502,7 @@ means the default was taken as written.
 | Q3 | `Every(d)`: from the last start, from the last finish, or anchored? | **A per-schedule option** (`Anchored`, `AfterStart`, `AfterFinish`) with an **app-level default** `jobs.schedule.every`, whose own default is `Anchored` (`first + k·d`, no catch-up, never overlapping) (D19). |
 | Q4 | Cron in v0.1? | Taken: no; v0.2, with the library epistemer picks. |
 | Q5 | How long may a payload be, and what is it? | Taken: 4 KiB of opaque bytes; a job needing more stores a reference (messages stores its message id). |
-| Q6 | Does a handler get a database transaction, as zp's do? | **Reversed: yes, on a store that has transactions.** Every task of a run is handed the run's transaction through its context (`pgx.Tx(ctx)`); the core stays database-agnostic (D17). |
+| Q6 | Does a handler get a database transaction? | **Reversed: yes, on a store that has transactions.** Every task of a run is handed the run's transaction through its context (`pgx.Tx(ctx)`); the core stays database-agnostic (D17). |
 | Q7 | Per-job timeout: the lease or its own? | Taken: its own, optional (`Job.Timeout`); the runner renews the lease while the tasks run, and a lost lease cancels the context. |
 | Q8 | Which package owns "the call for papers is closed" state? | Taken: the app, in Postgres; on `pgx` the closing job's own transaction can write it (F59). |
 | Q9 | Publish `labels/v1` for states and error keys? | Taken: yes, `jobs.phase.<name>` and `errors.jobs.*`. |
