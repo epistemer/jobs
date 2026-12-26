@@ -134,8 +134,8 @@
 ## 2026-12-11: the interface locked
 
 - **Asked by you:** the lock, on 2026-12-11 (neozp D18), taking Claude's
-  pick: lock as drafted, §11's eight points at their defaults. The first
-  real app built on neozp needs scheduled work inside its Postgres
+  pick: lock as drafted, §11's eight points at their defaults. An
+  app built on neozp needs scheduled work inside its Postgres
   transaction, which D15's pgx-first engine gives.
 - **Landed:** `docs/interface.md` marked locked; roadmap M0.4 ticked.
 - **Next:** M1, the core.
@@ -207,7 +207,7 @@
 - **Landed:** `docs/brief.md`, written from Confab's iteration 4
   ([example#17](https://github.com/epistemer/example/pull/17)): a scheduler
   by hand (`internal/confab/jobs.go`, `reminders.go`), its tests and findings
-  F59–F65, with zp's scheduler read for what it does.
+  F59–F65, and what a full scheduler offers.
 - **Decided for you:** D1–D13 in the brief, each marked. The brief proposes;
   nothing is locked.
 - **Next:** M0.2, a review by the other model family; then the spikes (M0.3)
