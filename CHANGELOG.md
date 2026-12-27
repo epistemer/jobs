@@ -3,6 +3,28 @@
 Each module is tagged on its own: `vX.Y.Z` for `github.com/epistemer/jobs`,
 `pgx/vX.Y.Z` and `jobsschema/vX.Y.Z` for the nested modules.
 
+## Unreleased (v0.3.0, pgx/v0.2.0)
+
+### jobs
+
+- `Jobs.WhenFailed(kind, f)` (amendment A9, additive) calls `f` when a run fails
+  for good or expires, in the transaction that writes that outcome: the app's
+  record and the job's end are kept together, or neither is. If `f` fails, only
+  `f` is tried again, after `jobs.retry.max_backoff`.
+- For store authors: `Outcome.Held`, `Claim.Ended` and `Claim.LastError`;
+  `Scope.Commit` takes `Failed` and `Expired`; `Scope.Rollback` with a zero
+  `Outcome` only discards. A store that wraps or implements `Store` should pass
+  the new `storetest` cases before an app uses `WhenFailed` on it.
+
+### pgx
+
+- The above, with no change of the schema: no migration to apply.
+
+### storetest
+
+- `HeldOutcome`, `DiscardKeepsTheClaim`, `FailedCommitAfterCancel` and
+  `TxWhenFailedTogether`.
+
 ## v0.2.0 — 2026-12-22
 
 ### jobs

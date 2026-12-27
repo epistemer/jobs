@@ -38,6 +38,10 @@ func (j *Jobs) runTwice(ctx context.Context, name, key string, effects func() an
 			return nil, nil, fmt.Errorf("jobs: %s/%s is not due", name, key)
 		}
 		if got.Run.Key == key {
+			if got.Ended != 0 {
+				held = append(held, got)
+				return nil, nil, fmt.Errorf("jobs: %s/%s is over, and waits for its WhenFailed", name, key)
+			}
 			c = got
 			break
 		}

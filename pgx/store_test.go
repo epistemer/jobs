@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	pgx5 "github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/epistemer/errors"
@@ -205,5 +206,101 @@ func TestFailedCommitRetries(t *testing.T) {
 	}
 	if st.Phase != jobs.Queued || st.Attempts != 1 || st.LastError == "" {
 		t.Errorf("after a failed commit: phase %v, attempts %d, last error %q; want queued, 1, an error", st.Phase, st.Attempts, st.LastError)
+	}
+}
+
+var mailKind = jobs.Declare("test.mail")
+
+// The record a WhenFailed func writes is often the one the attempt had just
+// changed: its transaction is over by then, so nothing waits on its lock, and the
+// record and the job end in one commit.
+func TestWhenFailedWritesTheAttemptsRecord(t *testing.T) {
+	pool := fresh(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `DROP TABLE IF EXISTS mails; CREATE TABLE mails (key text PRIMARY KEY, state text NOT NULL, phase text)`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DROP TABLE mails`) })
+	s, err := pgx.New(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := jobs.New(s, settings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.HandleKind(mailKind, func(ctx context.Context, r jobs.Run) error {
+		tx, _ := pgx.Tx(ctx)
+		if _, err := tx.Exec(ctx, `UPDATE mails SET state = 'sending' WHERE key = $1`, r.Key); err != nil {
+			return err
+		}
+		return jobs.Permanent(errors.New("no such address"))
+	})
+	j.WhenFailed(mailKind, func(ctx context.Context, r jobs.Run, st jobs.State) error {
+		tx, ok := pgx.Tx(ctx)
+		if !ok {
+			t.Error("a WhenFailed func on the pgx store has no transaction")
+			return errors.New("no transaction")
+		}
+		_, err := tx.Exec(ctx, `UPDATE mails SET state = 'not sent: ' || $2,
+			phase = (SELECT phase FROM jobs WHERE name = $3 AND key = $1) WHERE key = $1`, r.Key, st.LastError, r.Name)
+		return err
+	})
+	err = pgx5.BeginFunc(ctx, pool, func(tx pgx5.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO mails (key, state) VALUES ('1', 'queued')`); err != nil {
+			return err
+		}
+		return pgx.Enqueue(ctx, tx, mailKind.Job("1", jobs.At(time.Now().Add(-time.Second))))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	took := time.Now()
+	if _, err := j.RunDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(took); d > 4*time.Second {
+		t.Errorf("the func waited %v: for the attempt's lock?", d)
+	}
+	var state, phase string
+	if err := pool.QueryRow(ctx, `SELECT state, phase FROM mails WHERE key = '1'`).Scan(&state, &phase); err != nil {
+		t.Fatal(err)
+	}
+	if state != "not sent: no such address" || phase != "running" {
+		t.Errorf("the record: %q, written while the job was %q", state, phase)
+	}
+	jobstest.AssertFailed(t, j, mailKind.Name(), "1", "no such address")
+}
+
+// A statement of the func's that fails, even one whose error it hides, keeps the
+// run's end back too: the job isn't Failed with the record still "queued".
+func TestWhenFailedHiddenError(t *testing.T) {
+	ctx := context.Background()
+	s, err := pgx.New(fresh(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := jobs.New(s, settings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.HandleKind(mailKind, func(context.Context, jobs.Run) error { return jobs.Permanent(errors.New("no such address")) })
+	j.WhenFailed(mailKind, func(ctx context.Context, _ jobs.Run, _ jobs.State) error {
+		tx, _ := pgx.Tx(ctx)
+		_, _ = tx.Exec(ctx, `SELECT 1/0`)
+		return nil
+	})
+	if err := j.Schedule(ctx, mailKind.Job("1", jobs.At(time.Now().Add(-time.Second)))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := j.RunDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.Get(ctx, mailKind.Name(), "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Phase != jobs.Queued || st.LastError != "no such address" || st.Attempts != 1 {
+		t.Errorf("after a func that hid an error: %+v", st)
 	}
 }

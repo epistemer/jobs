@@ -41,17 +41,30 @@ func (j *Jobs) execute(parent context.Context, c Claim, lease time.Duration, aba
 	// The cases found at claim (interface §4.1).
 	if c.CancelRequested {
 		// Cancelled while an earlier claim held it: not run again (A6).
-		j.finish(parent, log, c.Token, Outcome{Kind: OutcomeCancelled, Reason: ReasonCancelled}, ev)
+		j.write(parent, log, c.Token, Outcome{Kind: OutcomeCancelled, Reason: ReasonCancelled}, ev)
+		return false
+	}
+	if c.Ended != 0 {
+		// Over since an earlier claim; only its end is still to be written (A9).
+		o := Outcome{Kind: c.Ended, Err: c.LastError, Reason: ReasonExpired}
+		if c.Ended == OutcomeFailed {
+			o.Reason = ReasonPermanent
+			if r.Attempt >= r.MaxAttempts {
+				o.Reason = ReasonTransient
+			}
+			o.Next, _ = r.Schedule.Next(r.Schedule.At(), started, started)
+		}
+		j.finish(parent, log, c, r, o, ev, started)
 		return false
 	}
 	if r.Attempt > r.MaxAttempts {
 		o := Outcome{Kind: OutcomeFailed, Err: "attempts exhausted: the last attempt did not finish", Reason: ReasonLeaseLost}
 		o.Next, _ = r.Schedule.Next(r.Schedule.At(), started, started)
-		j.finish(parent, log, c.Token, o, ev)
+		j.finish(parent, log, c, r, o, ev, started)
 		return false
 	}
 	if !r.NotAfter.IsZero() && r.Attempt == 1 && started.After(r.NotAfter) {
-		j.finish(parent, log, c.Token, Outcome{Kind: OutcomeExpired, Reason: ReasonExpired}, ev)
+		j.finish(parent, log, c, r, Outcome{Kind: OutcomeExpired, Reason: ReasonExpired}, ev, started)
 		return false
 	}
 
@@ -86,13 +99,13 @@ func (j *Jobs) execute(parent context.Context, c Claim, lease time.Duration, aba
 	if err != nil {
 		switch {
 		case context.Cause(runCtx) == errCancelled:
-			j.finish(parent, log, c.Token, Outcome{Kind: OutcomeCancelled, Reason: ReasonCancelled}, ev)
+			j.write(parent, log, c.Token, Outcome{Kind: OutcomeCancelled, Reason: ReasonCancelled}, ev)
 		case parent.Err() != nil:
 			// A shutdown before the tasks started: no attempt is spent.
-			j.finish(parent, log, c.Token, Outcome{Kind: OutcomeRequeue, Reason: ReasonShutdown}, ev)
+			j.write(parent, log, c.Token, Outcome{Kind: OutcomeRequeue, Reason: ReasonShutdown}, ev)
 		default:
 			log.ErrorContext(parent, "jobs: begin", "err", err)
-			j.finish(parent, log, c.Token, j.failure(r, started, t0, fmt.Errorf("jobs: the store could not begin the run: %w", err), ReasonTransient), ev)
+			j.finish(parent, log, c, r, j.failure(r, started, t0, fmt.Errorf("jobs: the store could not begin the run: %w", err), ReasonTransient), ev, started.Add(time.Since(t0)))
 		}
 		return false
 	}
@@ -178,7 +191,7 @@ func (j *Jobs) execute(parent context.Context, c Claim, lease time.Duration, aba
 			}
 			// The commit failed, so the tasks' effects are gone: a failed attempt.
 			log.InfoContext(parent, "jobs: attempt failed", "reason", ReasonTransient, "err", err)
-			j.finish(parent, log, c.Token, j.failure(r, started, t0, err, ReasonTransient), ev)
+			j.finish(parent, log, c, r, j.failure(r, started, t0, err, ReasonTransient), ev, started.Add(time.Since(t0)))
 			return true
 		}
 		j.emit(ev)
@@ -192,7 +205,17 @@ func (j *Jobs) execute(parent context.Context, c Claim, lease time.Duration, aba
 			reason = ReasonTimeout
 		}
 		log.InfoContext(parent, "jobs: attempt failed", "task", failedTask, "reason", reason, "err", err)
-		j.rollback(parent, log, scope, j.failure(r, started, t0, err, reason), ev)
+		o := j.failure(r, started, t0, err, reason)
+		if !j.tells(r.Name, o) {
+			j.rollback(parent, log, scope, o, ev)
+			return true
+		}
+		// The attempt's transaction goes first: it may hold locks on the very
+		// record that WhenFailed's func writes.
+		ctx, cancel := j.outCtx(parent)
+		_ = scope.Rollback(ctx, Outcome{})
+		cancel()
+		j.tell(parent, log, c, r, o, ev, started.Add(time.Since(t0)))
 		return true
 	}
 }
@@ -243,7 +266,17 @@ func (j *Jobs) rollback(parent context.Context, log *slog.Logger, scope Scope, o
 	j.emitOutcome(ev, o)
 }
 
-func (j *Jobs) finish(parent context.Context, log *slog.Logger, token string, o Outcome, ev Event) {
+// finish ends an attempt that has no scope, through the kind's WhenFailed func
+// when o ends the run for good; at is when it ended, on the store's clock.
+func (j *Jobs) finish(parent context.Context, log *slog.Logger, c Claim, r Run, o Outcome, ev Event, at time.Time) {
+	if j.tells(r.Name, o) {
+		j.tell(parent, log, c, r, o, ev, at)
+		return
+	}
+	j.write(parent, log, c.Token, o, ev)
+}
+
+func (j *Jobs) write(parent context.Context, log *slog.Logger, token string, o Outcome, ev Event) {
 	ctx, cancel := j.outCtx(parent)
 	defer cancel()
 	if err := j.store.Finish(ctx, token, o); err != nil {
@@ -274,6 +307,9 @@ func (j *Jobs) emitOutcome(ev Event, o Outcome) {
 		ev.Phase = Cancelled
 	case OutcomeExpired:
 		ev.Phase = Expired
+	}
+	if o.Held {
+		ev.Phase = Queued
 	}
 	j.emit(ev)
 }

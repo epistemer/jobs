@@ -47,9 +47,13 @@ func Run(t *testing.T, new func(t *testing.T, c *jobstest.Clock) jobs.Store) {
 		{"CancelSurvivesTakeover", testCancelTakeover},
 		{"Wait", testWait},
 		{"PagingAndPrune", testPaging},
+		{"HeldOutcome", testHeld},
+		{"DiscardKeepsTheClaim", testDiscard},
+		{"FailedCommitAfterCancel", testFailedCommitCancelled},
 		{"TxCommitTogether", testTxCommit},
 		{"TxFailedTaskRollsBack", testTxRollback},
 		{"TxStaleTokenRollsBack", testTxStale},
+		{"TxWhenFailedTogether", testTxWhenFailed},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -638,5 +642,164 @@ func testTxStale(t *testing.T, e *env) {
 	}
 	if err := e.s.Finish(e.ctx, c2.Token, jobs.Outcome{Kind: jobs.OutcomeDone}); err != nil {
 		t.Error(err)
+	}
+}
+
+// A held outcome keeps the run for its end alone: the next claim says how it
+// ended, adds no attempt, and leaves the job's own settings as they were
+// (amendment A9).
+func testHeld(t *testing.T, e *env) {
+	for _, kind := range []jobs.OutcomeKind{jobs.OutcomeFailed, jobs.OutcomeExpired} {
+		name := fmt.Sprintf("held%d", kind)
+		start := now(e)
+		put := e.put(jobs.Job{Name: name, Key: "1", MaxAttempts: 2, Schedule: jobs.Every(24*time.Hour, jobs.Timed(jobs.Anchored), jobs.Starting(start))})
+		c, _ := e.claim(name)
+		if c.Ended != 0 || c.LastError != "" {
+			t.Errorf("a fresh claim is over: %+v", c)
+		}
+		attempts, text := 1, "boom"
+		if kind == jobs.OutcomeExpired {
+			attempts, text = 0, ""
+		}
+		for range 2 {
+			if err := e.s.Finish(e.ctx, c.Token, jobs.Outcome{Kind: kind, Err: text, Held: true, After: time.Hour}); err != nil {
+				t.Fatal(err)
+			}
+			st := e.get(name, "1")
+			if st.Phase != jobs.Queued || st.Attempts != attempts || st.LastError != text || st.RunID != put.RunID || !st.Finished.IsZero() {
+				t.Errorf("held: %+v", st)
+			}
+			e.wantNear("AvailableAt", st.AvailableAt, now(e).Add(time.Hour))
+			if _, ok := e.claim(name); ok {
+				t.Error("claimed before the held outcome's wait")
+			}
+			e.clock.Advance(time.Hour + time.Minute)
+			var ok bool
+			if c, ok = e.claim(name); !ok || c.Ended != kind || c.LastError != text || c.Run.Attempt != attempts || c.Run.MaxAttempts != 2 || c.Run.ID != put.RunID {
+				t.Fatalf("the claim of a held run: %+v, %v", c, ok)
+			}
+			// The holder dies, and the next claim still knows.
+			e.clock.Advance(2 * time.Minute)
+			if c, ok = e.claim(name); !ok || c.Ended != kind || c.Run.Attempt != attempts {
+				t.Fatalf("the takeover of a held run: %+v, %v", c, ok)
+			}
+		}
+		if err := e.s.Finish(e.ctx, c.Token, jobs.Outcome{Kind: jobs.OutcomeFailed, Err: "boom", Next: start.Add(24 * time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		e.clock.Advance(start.Add(25 * time.Hour).Sub(now(e)))
+		if c, ok := e.claim(name); !ok || c.Ended != 0 || c.Run.Attempt != 1 || c.Run.MaxAttempts != 2 || c.Run.ID == put.RunID {
+			t.Errorf("the run after a held one: %+v, %v", c, ok)
+		}
+	}
+	// Moving a held job starts it anew.
+	e.put(jobs.Job{Name: "m", Key: "1", Schedule: jobs.At(now(e)), MaxAttempts: 3})
+	c, _ := e.claim("m")
+	if err := e.s.Finish(e.ctx, c.Token, jobs.Outcome{Kind: jobs.OutcomeFailed, Err: "boom", Held: true}); err != nil {
+		t.Fatal(err)
+	}
+	e.put(jobs.Job{Name: "m", Key: "1", Schedule: jobs.At(now(e))})
+	if c, ok := e.claim("m"); !ok || c.Ended != 0 || c.Run.Attempt != 1 || c.Run.MaxAttempts != 0 {
+		t.Errorf("a moved job is still over: %+v, %v", c, ok)
+	}
+}
+
+// Rollback with a zero Outcome ends the scope and not the claim (A9).
+func testDiscard(t *testing.T, e *env) {
+	e.put(jobs.Job{Name: "a", Key: "1", Schedule: jobs.At(now(e))})
+	c, _ := e.claim("a")
+	sc, err := e.s.Begin(e.ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sc.Rollback(e.ctx, jobs.Outcome{}); err != nil {
+		t.Fatalf("Rollback with a zero Outcome: %v", err)
+	}
+	if st := e.get("a", "1"); st.Phase != jobs.Running || st.Attempts != 1 {
+		t.Errorf("after a discard: %+v", st)
+	}
+	if err := e.s.Renew(e.ctx, c.Token, time.Minute); err != nil {
+		t.Errorf("Renew after a discard: %v", err)
+	}
+	if sc, err = e.s.Begin(e.ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := sc.Commit(e.ctx, jobs.Outcome{Kind: jobs.OutcomeFailed, Err: "boom"}); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.get("a", "1"); st.Phase != jobs.Failed || st.LastError != "boom" || st.Finished.IsZero() {
+		t.Errorf("a committed failure: %+v", st)
+	}
+}
+
+// A run cancelled meanwhile isn't committed as Failed or Expired (A9).
+func testFailedCommitCancelled(t *testing.T, e *env) {
+	for _, kind := range []jobs.OutcomeKind{jobs.OutcomeFailed, jobs.OutcomeExpired} {
+		name := fmt.Sprintf("c%d", kind)
+		e.put(jobs.Job{Name: name, Key: "1", Schedule: jobs.At(now(e))})
+		c, _ := e.claim(name)
+		sc, err := e.s.Begin(e.ctx, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.s.RequestCancel(e.ctx, name, "1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := sc.Commit(e.ctx, jobs.Outcome{Kind: kind, Err: "boom"}); !errors.Is(err, jobs.ErrCancelRequested) {
+			t.Errorf("Commit of a cancelled run: %v", err)
+		}
+		if err := e.s.Finish(e.ctx, c.Token, jobs.Outcome{Kind: kind, Err: "boom", Held: true}); err != nil {
+			t.Fatal(err)
+		}
+		if p := e.get(name, "1").Phase; p != jobs.Cancelled {
+			t.Errorf("a cancelled run held for its end is %s", p)
+		}
+	}
+}
+
+var kindSide = jobs.Declare("storetest.when_failed")
+
+// What a WhenFailed func writes and the run's end are one commit, and what the
+// attempt wrote is not in it (A9).
+func testTxWhenFailed(t *testing.T, e *env) {
+	transactional(t, e)
+	j := e.jobs()
+	j.HandleKind(kindSide, func(ctx context.Context, r jobs.Run) error {
+		if err := side(ctx, j, "attempt"); err != nil {
+			return err
+		}
+		return jobs.Permanent(errors.New("boom"))
+	})
+	calls := 0
+	j.WhenFailed(kindSide, func(ctx context.Context, r jobs.Run, s jobs.State) error {
+		calls++
+		if err := side(ctx, j, "told"); err != nil {
+			return err
+		}
+		if _, err := e.s.Get(e.ctx, "side", "told"); !errors.Is(err, jobs.ErrNotFound) {
+			t.Errorf("the func's write is seen before its commit: %v", err)
+		}
+		if calls == 1 {
+			return errors.New("not now")
+		}
+		return nil
+	})
+	if err := j.Schedule(e.ctx, kindSide.Job("1", jobs.At(now(e)))); err != nil {
+		t.Fatal(err)
+	}
+	jobstest.RunDue(t, j)
+	if _, err := e.s.Get(e.ctx, "side", "told"); !errors.Is(err, jobs.ErrNotFound) {
+		t.Errorf("a write of a func that failed was kept: %v", err)
+	}
+	jobstest.AssertPhase(t, j, kindSide.Name(), "1", jobs.Queued)
+	e.clock.Advance(2 * time.Hour)
+	jobstest.RunDue(t, j)
+	jobstest.AssertFailed(t, j, kindSide.Name(), "1", "boom")
+	e.get("side", "told")
+	if _, err := e.s.Get(e.ctx, "side", "attempt"); !errors.Is(err, jobs.ErrNotFound) {
+		t.Errorf("the failed attempt's write was kept: %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("%d calls", calls)
 	}
 }

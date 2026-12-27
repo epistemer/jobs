@@ -40,7 +40,8 @@ type Store interface {
 	// Begin opens the run's scope after the claim committed (§5.1).
 	Begin(ctx context.Context, c Claim) (Scope, error)
 	// Finish writes an outcome with no scope: the claim's failure paths, the
-	// attempt-exhausted and Expired cases found at claim, and shutdown.
+	// attempt-exhausted and Expired cases found at claim, shutdown, and a held
+	// outcome (amendment A9).
 	// ErrLeaseLost on a stale token. A requested cancel turns any outcome into
 	// Cancelled.
 	Finish(ctx context.Context, token string, o Outcome) error
@@ -64,6 +65,12 @@ type Claim struct {
 	// claim held the job: the runner finishes it Cancelled without running it
 	// (amendment A6).
 	CancelRequested bool
+	// Ended is OutcomeFailed or OutcomeExpired when an earlier claim's outcome
+	// was Held: the run is over, and only its end is still to be written. Such a
+	// claim adds nothing to Attempts, and LastError is the held Outcome's Err
+	// (amendment A9). Both are zero for any other claim.
+	Ended     OutcomeKind
+	LastError string
 }
 
 // Scope is one run's unit of work. A store with transactions makes the tasks'
@@ -72,12 +79,17 @@ type Scope interface {
 	// Context returns ctx carrying what the store's own package reads back (the
 	// transaction, for pgx).
 	Context(ctx context.Context) context.Context
-	// Commit makes the tasks' effects durable together with the outcome, which is
-	// Done or an Every run's next tick. ErrLeaseLost (and the effects rolled back)
-	// on a stale token.
+	// Commit makes the scope's effects durable together with the outcome: Done or
+	// an Every run's next tick, with the tasks' effects; Failed or Expired, with
+	// those of a WhenFailed func (amendment A9). ErrLeaseLost (and the effects
+	// rolled back) on a stale token. A Failed or Expired one is ErrCancelRequested,
+	// the effects rolled back and the run left as it was, when a cancel was
+	// requested.
 	Commit(ctx context.Context, o Outcome) error
 	// Rollback discards the tasks' effects and writes the outcome (Retry, Failed,
-	// Requeue or Cancelled) in a transaction of its own.
+	// Requeue or Cancelled) in a transaction of its own. A zero Outcome writes
+	// none: the effects are discarded and the run stays claimed, for its end to be
+	// written in another scope (amendment A9).
 	Rollback(ctx context.Context, o Outcome) error
 	Transactional() bool
 }
@@ -102,13 +114,20 @@ const (
 // LastError. Retry queues the same run again after After, keeping Err. Failed
 // with no Next finishes the job Failed; with a Next it queues the next run
 // and keeps Err as LastError. Cancelled and Expired finish the job. Requeue
-// queues the run again, available now, and takes the attempt back.
+// queues the run again, available now, and takes the attempt back, if the claim
+// added one.
+//
+// A Held Failed or Expired doesn't end the run yet (amendment A9): the job is
+// queued, available after After, with its run id, its Attempts (0 for Expired)
+// and Err as LastError unless that is empty. The next claim has Ended set to Kind,
+// until an outcome that isn't Held is written or the job is moved.
 type Outcome struct {
 	Kind   OutcomeKind
 	Err    string        // LastError text (not for Done)
 	Reason string        // the Event's Reason
-	After  time.Duration // OutcomeRetry: the wait before the next attempt, backoff and RetryAfter combined
+	After  time.Duration // OutcomeRetry: the wait before the next attempt, backoff and RetryAfter combined; with Held, before the next claim
 	Next   time.Time     // OutcomeDone of an Every job, or OutcomeFailed of one: the next tick; zero for At
+	Held   bool          // OutcomeFailed or OutcomeExpired: the kind's WhenFailed could not take it yet (A9)
 }
 
 // CancelResult is what RequestCancel did.

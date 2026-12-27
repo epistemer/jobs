@@ -142,6 +142,32 @@ error stays in `State.LastError`. Wrap an error with `jobs.Permanent` to fail
 at once, or `jobs.RetryAfter(d, err)` to wait at least `d` (a provider's
 `Retry-After`). An `Every` job whose run fails keeps its schedule.
 
+### Say what a failure means to your record
+
+A record that a job works on ("the mail is being sent") has to learn that the job
+gave up. `WhenFailed` says it once per kind, right after `HandleKind`:
+
+```go
+j.HandleKind(SendInvoice, sendInvoice) // sets the invoice to "sent"
+j.WhenFailed(SendInvoice, func(ctx context.Context, r jobs.Run, s jobs.State) error {
+	tx, ok := pgx.Tx(ctx) // the transaction that also writes the job's end
+	if !ok {
+		return errors.New("no transaction")
+	}
+	_, err := tx.Exec(ctx, "UPDATE invoices SET mail = 'not sent', why = $2 WHERE id = $1", r.Key, s.LastError)
+	return err
+})
+```
+
+- It is called when the last attempt failed, on `Permanent`, when the last attempt
+  never came back, and when `NotAfter` passed first (`s.Phase` is `jobs.Expired`).
+- On pgx the record and the job's end are one commit. If your func fails, neither
+  is written: the job stays `Queued` with its error, and only your func is tried
+  again after `jobs.retry.max_backoff`.
+- It isn't called for a job you cancel: change the record where you cancel.
+- What it does outside the database may happen twice. To send something from it,
+  schedule another job: `j.Schedule(ctx, ...)` joins the same transaction.
+
 Error text is shown on an activity page that staff read, so never put a
 secret in an error. Payloads never reach logs or events.
 
