@@ -163,7 +163,9 @@ j.WhenFailed(SendInvoice, func(ctx context.Context, r jobs.Run, s jobs.State) er
   never came back, and when `NotAfter` passed first (`s.Phase` is `jobs.Expired`).
 - On pgx the record and the job's end are one commit. If your func fails, neither
   is written: the job stays `Queued` with its error, and only your func is tried
-  again after `jobs.retry.max_backoff`.
+  again after `jobs.retry.max_backoff`. A process that stops while your func runs
+  leaves it to the next one, and the tasks don't run again.
+- It needs `pgx/v0.2.0` or later, or a store of your own that passes `storetest`.
 - It isn't called for a job you cancel: change the record where you cancel.
 - What it does outside the database may happen twice. To send something from it,
   schedule another job: `j.Schedule(ctx, ...)` joins the same transaction.

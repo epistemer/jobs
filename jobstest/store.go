@@ -200,6 +200,11 @@ func (s *memStore) Begin(_ context.Context, c jobs.Claim) (jobs.Scope, error) {
 func (s *memStore) Finish(_ context.Context, token string, o jobs.Outcome) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.finish(token, o)
+}
+
+// finish is Finish with s.mu held.
+func (s *memStore) finish(token string, o jobs.Outcome) error {
 	r := s.byToken(token)
 	if r == nil {
 		return jobs.ErrLeaseLost
@@ -330,15 +335,13 @@ type memScope struct {
 }
 
 func (m memScope) Context(ctx context.Context) context.Context { return ctx }
-func (m memScope) Commit(ctx context.Context, o jobs.Outcome) error {
+func (m memScope) Commit(_ context.Context, o jobs.Outcome) error {
 	m.s.mu.Lock()
-	r := m.s.byToken(m.token)
-	cancelled := r != nil && r.cancelReq && (o.Kind == jobs.OutcomeFailed || o.Kind == jobs.OutcomeExpired)
-	m.s.mu.Unlock()
-	if cancelled {
+	defer m.s.mu.Unlock()
+	if r := m.s.byToken(m.token); r != nil && r.cancelReq && (o.Kind == jobs.OutcomeFailed || o.Kind == jobs.OutcomeExpired) {
 		return jobs.ErrCancelRequested
 	}
-	return m.s.Finish(ctx, m.token, o)
+	return m.s.finish(m.token, o)
 }
 func (m memScope) Rollback(ctx context.Context, o jobs.Outcome) error {
 	if o.Kind == 0 {

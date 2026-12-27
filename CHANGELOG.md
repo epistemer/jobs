@@ -3,7 +3,34 @@
 Each module is tagged on its own: `vX.Y.Z` for `github.com/epistemer/jobs`,
 `pgx/vX.Y.Z` and `jobsschema/vX.Y.Z` for the nested modules.
 
-## Unreleased (v0.3.0, pgx/v0.2.0)
+## Unreleased (v0.3.1, pgx/v0.2.1)
+
+### jobs
+
+- A process that stops while a `WhenFailed` func runs no longer has the tasks run
+  after all: not those of a job past its `NotAfter`, and not again those of a
+  `Permanent` run (amendment A10). This needs `pgx/v0.2.0` or later.
+- An error of the func that wraps `ErrLeaseLost` or `ErrCancelRequested` holds the
+  run's end like any other. It dropped the end, or cancelled the job.
+- A run that finishes after `Run` returned `ErrShutdownTimeout` leaves its end to the
+  next process, and doesn't start the func or make its lease longer.
+- The func of an expired run gets no error of an earlier run, and `Attempt` 0 each
+  time. A held end of an attempt that never came back keeps the reason `lease_lost`.
+
+### jobstest
+
+- A cancel that lands as a run is committed as failed is refused or comes too late;
+  `Commit` could say "failed" of a job that was cancelled.
+
+### pgx
+
+- Ending a run through `WhenFailed` takes one query less.
+
+### storetest
+
+- `TxWhenFailedCancelled`: what the func wrote isn't kept with a cancelled job.
+
+## v0.3.0, pgx/v0.2.0 — 2026-12-27
 
 ### jobs
 
