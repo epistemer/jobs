@@ -667,3 +667,22 @@ Each clarifies or adds; none changes what an app already writes against v0.1.
   `storetest` has a case for each. `jobs/pgx` needs no change of its schema. On
   `pgx/v0.1.0` a first call of `f` is one commit too, but a run whose `f` failed is
   written as `Failed` at once and `f` isn't tried again: use `pgx/v0.2.0`.
+- **A10 (2026-12-27, Claude, from the cross-model review of A9): an end that a
+  stop can't undo.** No name changes.
+  *First that it is over, then f.* While `f` ran, the row still said that the run
+  was going on. A process that stopped there had the next claim run the tasks: a
+  job past its `NotAfter` ran late, and a `Permanent` run ran again. Now, where
+  attempts are left or none was made, the runner writes a `Held` outcome with no
+  wait first, and calls `f` at the claim that follows. A run with its attempts
+  spent needs no such step.
+  *f's errors are its own.* One that wrapped `ErrLeaseLost` or `ErrCancelRequested`
+  was taken for the store's, and dropped the end or cancelled the job. It is held
+  like any other.
+  *After `ErrShutdownTimeout`* a run that `Run` gave up on (A6) doesn't start `f`
+  or make its lease longer: the end is held for the next process.
+  *What f is told.* For an expired run `r.Attempt` is always 0 and `s.LastError`
+  always empty. The `Event` of a held end has the reason `permanent`, `lease_lost`
+  or `expired` as before it was held; a timeout is told as `transient`, since the
+  reason isn't stored, and so is a `Permanent` last attempt.
+  *Stores.* `WhenFailed` needs one that keeps a `Held` outcome. On `pgx/v0.1.0` an
+  expired or `Permanent` run now ends without `f`: use `pgx/v0.2.0` or later.

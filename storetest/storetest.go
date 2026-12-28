@@ -54,6 +54,7 @@ func Run(t *testing.T, new func(t *testing.T, c *jobstest.Clock) jobs.Store) {
 		{"TxFailedTaskRollsBack", testTxRollback},
 		{"TxStaleTokenRollsBack", testTxStale},
 		{"TxWhenFailedTogether", testTxWhenFailed},
+		{"TxWhenFailedCancelled", testTxWhenFailedCancelled},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -800,6 +801,35 @@ func testTxWhenFailed(t *testing.T, e *env) {
 		t.Errorf("the failed attempt's write was kept: %v", err)
 	}
 	if calls != 2 {
+		t.Errorf("%d calls", calls)
+	}
+}
+
+// What a WhenFailed func wrote isn't kept when the job was cancelled meanwhile (A9).
+func testTxWhenFailedCancelled(t *testing.T, e *env) {
+	transactional(t, e)
+	j := e.jobs()
+	j.HandleKind(kindSide, func(context.Context, jobs.Run) error { return errors.New("boom") })
+	calls := 0
+	j.WhenFailed(kindSide, func(ctx context.Context, r jobs.Run, s jobs.State) error {
+		calls++
+		if err := side(ctx, j, "told"); err != nil {
+			return err
+		}
+		_, err := e.s.RequestCancel(e.ctx, r.Name, r.Key) // another connection's
+		return err
+	})
+	job := kindSide.Job("1", jobs.At(now(e)))
+	job.MaxAttempts = 1
+	if err := j.Schedule(e.ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	jobstest.RunDue(t, j)
+	jobstest.AssertPhase(t, j, kindSide.Name(), "1", jobs.Cancelled)
+	if _, err := e.s.Get(e.ctx, "side", "told"); !errors.Is(err, jobs.ErrNotFound) {
+		t.Errorf("a write that goes with a cancelled job was kept: %v", err)
+	}
+	if calls != 1 {
 		t.Errorf("%d calls", calls)
 	}
 }

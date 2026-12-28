@@ -5,16 +5,16 @@ description: How to use jobs (github.com/epistemer/jobs), neozp's background-job
 
 # Using jobs
 
-Written for **jobs v0.3.0**, with `pgx/v0.2.0` and `jobsschema/v0.1.0`: the
-locked interface plus amendments A1–A9 (A6: a cancel survives the death of the
+Written for **jobs v0.3.1**, with `pgx/v0.2.1` and `jobsschema/v0.1.0`: the
+locked interface plus amendments A1–A10 (A6: a cancel survives the death of the
 runner that held the job; A7 and A8, new in v0.2.0: declared kinds; A9, new in
-v0.3.0: `WhenFailed`). Look at the version in
+v0.3.0: `WhenFailed`; A10, v0.3.1: a stop can't undo a run's end). Look at the version in
 the app's go.mod; if it's newer, read the repo's CHANGELOG.md. The source is
 https://github.com/epistemer/jobs; docs/interface.md is the full contract
 (locked) and docs/guide.md the how-to. Load the `errors` and `i18n` skills
 too, and `cfgx` for `jobsschema`.
 
-Release tags this skill is written for: `v0.1.0`, `v0.2.0`, `v0.3.0`, `jobsschema/v0.1.0`, `pgx/v0.1.0`, `pgx/v0.2.0`.
+Release tags this skill is written for: `v0.1.0`, `v0.2.0`, `v0.3.0`, `v0.3.1`, `jobsschema/v0.1.0`, `pgx/v0.1.0`, `pgx/v0.2.0`, `pgx/v0.2.1`.
 
 ## The model
 
@@ -217,13 +217,15 @@ j.WhenFailed(ReportSend, func(ctx context.Context, r jobs.Run, s jobs.State) err
   attempt's own writes are rolled back before.
 - If the func fails or panics, the job stays `Queued` with its `LastError`, and
   after `jobs.retry.max_backoff` only the func is called again, never the tasks.
-  Return its errors; don't log and return nil, or the record is never changed.
+  The same after a process that stopped while the func ran. Return its errors; don't
+  log and return nil, or the record is never changed.
+- It needs `pgx/v0.2.0` or later: on `pgx/v0.1.0` it isn't called for every end, and
+  one that fails isn't called again.
 - To send something from it, schedule another job with its `ctx`: that joins the
   transaction. It can't schedule its own job (`ErrRunning`).
 - An `Every` job's is called for each run that fails for good.
 - It panics at start for a kind not yet given to `HandleKind`, twice for a kind,
-  or after `Run` or `RunDue` began. It needs `pgx/v0.2.0`: on `pgx/v0.1.0` a func
-  that fails isn't tried again.
+  or after `Run` or `RunDue` began.
 - Don't use the `Recorder` for this: it runs outside every transaction, and a stop
   between the two leaves the record wrong for good.
 

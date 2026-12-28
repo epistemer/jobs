@@ -1,5 +1,25 @@
 # Status
 
+## 2026-12-27: the review of WhenFailed (A10)
+
+- **Reviewed** by Gemini Neon (High): nothing held the release of v0.3.0, and ten
+  points were left for later. All ten are true and fixed, each of the runner's with
+  a test that failed before.
+- **The two that matter:** a stop while the func runs had the tasks run after all,
+  and an error of the func could pass for the store's and cancel the job. No job was
+  lost by either. In the first the job ran late or twice; in the second the app's
+  record wasn't told.
+- **How they got in:** A9 took the few milliseconds between a claim and its end, in
+  which a stop always meant "run again", and put a func of up to 30 seconds in
+  there. And `errors.Is` was asked about one error that came from two places.
+- **Why nothing caught them:** each rule of A9 was tested by taking it out, and
+  these weren't rules yet. No test stopped the process inside the func, and every
+  func in the tests failed with an error of its own making. Both are tests now.
+- **Left as it is:** the reason of a held end isn't stored, so a timeout, or a
+  `Permanent` last attempt, is told as `transient` in the `Event`. It would take a
+  column, for a word in a log.
+- **Next:** the other family's look, the merge, then `v0.3.1` and `pgx/v0.2.1`.
+
 ## 2026-12-26: what a failure means to the app's record (A9)
 
 - **Asked by you:** operations outside the database "specify what to do in a

@@ -23,7 +23,10 @@ type whenFailed = func(ctx context.Context, r Run, s State) error
 //
 //	j.HandleKind(SendInvoice, sendInvoice)
 //	j.WhenFailed(SendInvoice, func(ctx context.Context, r jobs.Run, s jobs.State) error {
-//		tx, _ := pgx.Tx(ctx)
+//		tx, ok := pgx.Tx(ctx)
+//		if !ok {
+//			return errors.New("no transaction")
+//		}
 //		_, err := tx.Exec(ctx, "UPDATE invoices SET sent = 'failed', why = $2 WHERE id = $1", r.Key, s.LastError)
 //		return err
 //	})
@@ -32,8 +35,9 @@ type whenFailed = func(ctx context.Context, r Run, s State) error
 // both are kept, or neither. What the attempt itself wrote is gone by then, as
 // after any failed attempt. When f returns an error the run isn't over: the job
 // waits jobs.retry.max_backoff, Queued with its LastError, and then f is called
-// again, without the tasks. So f may be called more than once for one run, and
-// anything it does outside the database must be safe to repeat.
+// again, without the tasks. The same holds when the process stops while f runs. So
+// f may be called more than once for one run, and anything it does outside the
+// database must be safe to repeat.
 //
 // f isn't called for an attempt that will be tried again, nor for a job that was
 // cancelled: whoever cancels it writes the record. An Every job's f is called for
@@ -75,8 +79,28 @@ func (j *Jobs) tells(name string, o Outcome) bool {
 }
 
 // tell ends a run through its kind's WhenFailed func: f and the outcome in one scope,
-// or, when that can't be, the outcome held for later.
-func (j *Jobs) tell(parent context.Context, log *slog.Logger, c Claim, r Run, o Outcome, ev Event, at time.Time) {
+// or, when that can't be, the outcome held for later. abandon is execute's.
+func (j *Jobs) tell(parent context.Context, log *slog.Logger, c Claim, r Run, o Outcome, ev Event, at time.Time, abandon <-chan struct{}) {
+	if c.Ended == 0 && (o.Kind == OutcomeExpired || r.Attempt < r.MaxAttempts) {
+		// If this process stopped while f runs, the next claim would run the tasks:
+		// late, or again after a Permanent error. So that the run is over is written
+		// first, and its next claim, at once, is for f alone.
+		o.Held, o.After, o.Next = true, 0, time.Time{}
+		ctx, cancel := j.outCtx(parent)
+		defer cancel()
+		if err := j.store.Finish(ctx, c.Token, o); err != nil {
+			j.outcomeErr(parent, log, err)
+		}
+		return
+	}
+	select {
+	case <-abandon:
+		// Run has returned: f and a longer lease are for the next process.
+		o.Held, o.After, o.Next = true, 0, time.Time{}
+		j.write(parent, log, c.Token, o, ev)
+		return
+	default:
+	}
 	err := j.tryTell(parent, log, c, r, o, at)
 	switch {
 	case err == nil:
@@ -94,6 +118,8 @@ func (j *Jobs) tell(parent context.Context, log *slog.Logger, c Claim, r Run, o 
 	j.write(parent, log, c.Token, o, ev)
 }
 
+// tryTell's error is the store's; one of f's own never matches a store's error, so that
+// what f met in another job says nothing about this one.
 func (j *Jobs) tryTell(parent context.Context, log *slog.Logger, c Claim, r Run, o Outcome, at time.Time) error {
 	ctx, cancel := j.outCtx(parent)
 	defer cancel()
@@ -121,7 +147,7 @@ func (j *Jobs) tryTell(parent context.Context, log *slog.Logger, c Claim, r Run,
 		rctx, cancel := j.outCtx(parent)
 		defer cancel()
 		_ = scope.Rollback(rctx, Outcome{}) // only discards; tell writes the outcome
-		return err
+		return errors.New(err.Error())
 	}
 	return scope.Commit(ctx, o)
 }

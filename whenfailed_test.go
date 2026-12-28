@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -296,4 +297,170 @@ func TestWhenFailedPanics(t *testing.T) {
 			c.f(f.j)
 		})
 	}
+}
+
+// An error of the func is the func's alone: one that wraps a store's own errors, from
+// another job it touched, doesn't drop the run's end and doesn't cancel the job.
+func TestWhenFailedErrorsAreNotTheStores(t *testing.T) {
+	for _, err := range []error{jobs.ErrLeaseLost, jobs.ErrCancelRequested} {
+		t.Run(err.Error(), func(t *testing.T) {
+			f := setup(t, conf{attempts: 3})
+			attempts := 0
+			f.j.HandleKind(kindTold, func(context.Context, jobs.Run) error { attempts++; return jobs.Permanent(errors.New("boom")) })
+			w := told{answers: []error{fmt.Errorf("another job: %w", err)}}
+			f.j.WhenFailed(kindTold, w.f)
+			f.schedule(t, kindTold.Job("1", jobs.At(t0)))
+			jobstest.RunDue(t, f.j)
+			if st := f.state(t, kindTold.Name(), "1"); st.Phase != jobs.Queued || st.AvailableAt.Sub(f.clock.Now()) != jobs.DefaultRetryMaxBackoff {
+				t.Errorf("not held: %+v", st)
+			}
+			f.clock.Advance(jobs.DefaultRetryMaxBackoff)
+			jobstest.RunDue(t, f.j)
+			w.want(t, 2)
+			jobstest.AssertFailed(t, f.j, kindTold.Name(), "1", "boom")
+			if attempts != 1 {
+				t.Errorf("the tasks ran %d times", attempts)
+			}
+		})
+	}
+}
+
+// A process that dies while the func runs doesn't have the tasks run after all: not
+// those of a job past its NotAfter, and not again those of a Permanent run.
+func TestWhenFailedSurvivesAStop(t *testing.T) {
+	for name, want := range map[string]int{"expired": 0, "permanent": 1, "spent": 1} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t, conf{attempts: map[bool]int{true: 1, false: 3}[name == "spent"]})
+			attempts := 0
+			f.j.HandleKind(kindTold, func(context.Context, jobs.Run) error {
+				attempts++
+				if name == "permanent" {
+					return jobs.Permanent(errors.New("boom"))
+				}
+				return errors.New("boom")
+			})
+			var w told
+			f.j.WhenFailed(kindTold, func(ctx context.Context, r jobs.Run, s jobs.State) error {
+				_ = w.f(ctx, r, s)
+				if len(w.ends) == 1 {
+					runtime.Goexit() // the process stops here
+				}
+				return nil
+			})
+			job := kindTold.Job("1", jobs.At(t0))
+			if name == "expired" {
+				job.NotAfter = t0.Add(time.Minute)
+			}
+			f.schedule(t, job)
+			f.clock.Advance(time.Hour)
+			died := make(chan struct{})
+			go func() {
+				defer close(died)
+				_, _ = f.j.RunDue(f.ctx)
+			}()
+			<-died
+			f.clock.Advance(time.Hour)
+			jobstest.RunDue(t, f.j)
+			w.want(t, 2)
+			if attempts != want {
+				t.Errorf("the tasks ran %d times, want %d", attempts, want)
+			}
+			end := map[bool]jobs.Phase{true: jobs.Expired, false: jobs.Failed}[name == "expired"]
+			for i, s := range w.ends {
+				if s.Phase != end {
+					t.Errorf("call %d: %+v", i+1, s)
+				}
+			}
+			jobstest.AssertPhase(t, f.j, kindTold.Name(), "1", end)
+		})
+	}
+}
+
+// An expired run has no error of its own: the last one's isn't passed for it.
+func TestWhenFailedExpiredHasNoError(t *testing.T) {
+	f := setup(t, conf{attempts: 1})
+	f.j.HandleKind(kindTold, failing(errors.New("boom")))
+	w := told{answers: []error{nil, errors.New("away")}}
+	f.j.WhenFailed(kindTold, w.f)
+	const day = 24 * time.Hour
+	job := kindTold.Job("1", jobs.Every(day, jobs.Starting(t0)))
+	job.NotAfter = t0.Add(time.Hour)
+	f.schedule(t, job)
+	jobstest.RunDue(t, f.j) // fails, and leaves its error on the job
+	for range 2 {
+		f.clock.Advance(day)
+		jobstest.RunDue(t, f.j)
+	}
+	w.want(t, 3)
+	for i, s := range w.ends[1:] {
+		if s.Phase != jobs.Expired || s.LastError != "" || s.Attempts != 0 || w.runs[i+1].Attempt != 0 {
+			t.Errorf("call %d: %+v of attempt %d", i+1, s, w.runs[i+1].Attempt)
+		}
+	}
+}
+
+// The reason of an end that had to wait is still that the last attempt never came back.
+func TestWhenFailedKeepsLeaseLost(t *testing.T) {
+	f := setup(t, conf{attempts: 1})
+	f.j.HandleKind(kindTold, failing(errors.New("unused")))
+	w := told{answers: []error{errors.New("away")}}
+	f.j.WhenFailed(kindTold, w.f)
+	f.schedule(t, kindTold.Job("1", jobs.At(t0)))
+	if _, ok, err := f.store.Claim(f.ctx, []string{kindTold.Name()}, time.Minute); err != nil || !ok { // it never comes back
+		t.Fatal("claim", err)
+	}
+	for range 2 {
+		f.clock.Advance(2 * jobs.DefaultRetryMaxBackoff)
+		jobstest.RunDue(t, f.j)
+	}
+	w.want(t, 2)
+	if got := phases(f.rec.Events()); got != "queued queued(lease_lost) failed(lease_lost)" {
+		t.Errorf("events: %s", got)
+	}
+}
+
+// A run that Run gave up on at shutdown leaves its end to the next process: the func
+// isn't started any more, the lease isn't renewed, and the tasks don't run again.
+func TestWhenFailedNotAfterTheShutdownTimeout(t *testing.T) {
+	f := setup(t, conf{attempts: 1, poll: time.Hour, lease: time.Hour, shutdown: 20 * time.Millisecond})
+	release, started, over := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	attempts := 0
+	f.j.HandleKind(kindTold, func(context.Context, jobs.Run) error {
+		attempts++
+		close(started)
+		<-release
+		return errors.New("boom")
+	})
+	var w told
+	f.j.WhenFailed(kindTold, w.f)
+	f.schedule(t, kindTold.Job("1", jobs.At(t0)))
+	ctx, cancel := context.WithCancel(f.ctx)
+	errc := make(chan error, 1)
+	go func() { errc <- f.j.Run(ctx) }()
+	<-started
+	cancel()
+	if err := <-errc; !errors.Is(err, jobs.ErrShutdownTimeout) {
+		t.Fatalf("Run: %v", err)
+	}
+	close(release)
+	go func() {
+		defer close(over)
+		for range 200 {
+			if f.state(t, kindTold.Name(), "1").Phase != jobs.Running {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	<-over
+	w.want(t, 0)
+	if st := f.state(t, kindTold.Name(), "1"); st.Phase != jobs.Queued || st.AvailableAt.After(f.clock.Now()) || st.LastError != "boom" {
+		t.Errorf("the end isn't left for the next process: %+v", st)
+	}
+	jobstest.RunDue(t, f.j)
+	w.want(t, 1)
+	if attempts != 1 {
+		t.Errorf("the tasks ran %d times", attempts)
+	}
+	jobstest.AssertFailed(t, f.j, kindTold.Name(), "1", "boom")
 }

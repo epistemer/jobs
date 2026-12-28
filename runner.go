@@ -46,25 +46,31 @@ func (j *Jobs) execute(parent context.Context, c Claim, lease time.Duration, aba
 	}
 	if c.Ended != 0 {
 		// Over since an earlier claim; only its end is still to be written (A9).
-		o := Outcome{Kind: c.Ended, Err: c.LastError, Reason: ReasonExpired}
+		// An expired run has no error: LastError is an earlier run's. A failed one's
+		// Reason isn't stored, so it is told from the attempts: of a last attempt that
+		// failed, only that.
+		o := Outcome{Kind: c.Ended, Reason: ReasonExpired}
 		if c.Ended == OutcomeFailed {
-			o.Reason = ReasonPermanent
-			if r.Attempt >= r.MaxAttempts {
-				o.Reason = ReasonTransient
+			o.Err, o.Reason = c.LastError, ReasonTransient
+			switch {
+			case r.Attempt < r.MaxAttempts:
+				o.Reason = ReasonPermanent
+			case r.Attempt > r.MaxAttempts:
+				o.Reason = ReasonLeaseLost
 			}
 			o.Next, _ = r.Schedule.Next(r.Schedule.At(), started, started)
 		}
-		j.finish(parent, log, c, r, o, ev, started)
+		j.finish(parent, log, c, r, o, ev, started, abandon)
 		return false
 	}
 	if r.Attempt > r.MaxAttempts {
 		o := Outcome{Kind: OutcomeFailed, Err: "attempts exhausted: the last attempt did not finish", Reason: ReasonLeaseLost}
 		o.Next, _ = r.Schedule.Next(r.Schedule.At(), started, started)
-		j.finish(parent, log, c, r, o, ev, started)
+		j.finish(parent, log, c, r, o, ev, started, abandon)
 		return false
 	}
 	if !r.NotAfter.IsZero() && r.Attempt == 1 && started.After(r.NotAfter) {
-		j.finish(parent, log, c, r, Outcome{Kind: OutcomeExpired, Reason: ReasonExpired}, ev, started)
+		j.finish(parent, log, c, r, Outcome{Kind: OutcomeExpired, Reason: ReasonExpired}, ev, started, abandon)
 		return false
 	}
 
@@ -105,7 +111,7 @@ func (j *Jobs) execute(parent context.Context, c Claim, lease time.Duration, aba
 			j.write(parent, log, c.Token, Outcome{Kind: OutcomeRequeue, Reason: ReasonShutdown}, ev)
 		default:
 			log.ErrorContext(parent, "jobs: begin", "err", err)
-			j.finish(parent, log, c, r, j.failure(r, started, t0, fmt.Errorf("jobs: the store could not begin the run: %w", err), ReasonTransient), ev, started.Add(time.Since(t0)))
+			j.finish(parent, log, c, r, j.failure(r, started, t0, fmt.Errorf("jobs: the store could not begin the run: %w", err), ReasonTransient), ev, started.Add(time.Since(t0)), abandon)
 		}
 		return false
 	}
@@ -191,7 +197,7 @@ func (j *Jobs) execute(parent context.Context, c Claim, lease time.Duration, aba
 			}
 			// The commit failed, so the tasks' effects are gone: a failed attempt.
 			log.InfoContext(parent, "jobs: attempt failed", "reason", ReasonTransient, "err", err)
-			j.finish(parent, log, c, r, j.failure(r, started, t0, err, ReasonTransient), ev, started.Add(time.Since(t0)))
+			j.finish(parent, log, c, r, j.failure(r, started, t0, err, ReasonTransient), ev, started.Add(time.Since(t0)), abandon)
 			return true
 		}
 		j.emit(ev)
@@ -215,7 +221,7 @@ func (j *Jobs) execute(parent context.Context, c Claim, lease time.Duration, aba
 		ctx, cancel := j.outCtx(parent)
 		_ = scope.Rollback(ctx, Outcome{})
 		cancel()
-		j.tell(parent, log, c, r, o, ev, started.Add(time.Since(t0)))
+		j.tell(parent, log, c, r, o, ev, started.Add(time.Since(t0)), abandon)
 		return true
 	}
 }
@@ -268,9 +274,9 @@ func (j *Jobs) rollback(parent context.Context, log *slog.Logger, scope Scope, o
 
 // finish ends an attempt that has no scope, through the kind's WhenFailed func
 // when o ends the run for good; at is when it ended, on the store's clock.
-func (j *Jobs) finish(parent context.Context, log *slog.Logger, c Claim, r Run, o Outcome, ev Event, at time.Time) {
+func (j *Jobs) finish(parent context.Context, log *slog.Logger, c Claim, r Run, o Outcome, ev Event, at time.Time, abandon <-chan struct{}) {
 	if j.tells(r.Name, o) {
-		j.tell(parent, log, c, r, o, ev, at)
+		j.tell(parent, log, c, r, o, ev, at, abandon)
 		return
 	}
 	j.write(parent, log, c.Token, o, ev)
