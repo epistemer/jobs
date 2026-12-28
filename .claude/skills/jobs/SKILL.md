@@ -217,15 +217,15 @@ j.WhenFailed(ReportSend, func(ctx context.Context, r jobs.Run, s jobs.State) err
   attempt's own writes are rolled back before.
 - If the func fails or panics, the job stays `Queued` with its `LastError`, and
   after `jobs.retry.max_backoff` only the func is called again, never the tasks.
-  The same after a process that stopped while the func ran.
-- It needs `pgx/v0.2.0` or later: on `pgx/v0.1.0` it isn't called for every end.
-  Return its errors; don't log and return nil, or the record is never changed.
+  The same after a process that stopped while the func ran. Return its errors; don't
+  log and return nil, or the record is never changed.
+- It needs `pgx/v0.2.0` or later: on `pgx/v0.1.0` it isn't called for every end, and
+  one that fails isn't called again.
 - To send something from it, schedule another job with its `ctx`: that joins the
   transaction. It can't schedule its own job (`ErrRunning`).
 - An `Every` job's is called for each run that fails for good.
 - It panics at start for a kind not yet given to `HandleKind`, twice for a kind,
-  or after `Run` or `RunDue` began. It needs `pgx/v0.2.0`: on `pgx/v0.1.0` a func
-  that fails isn't tried again.
+  or after `Run` or `RunDue` began.
 - Don't use the `Recorder` for this: it runs outside every transaction, and a stop
   between the two leaves the record wrong for good.
 
